@@ -1,0 +1,9 @@
+# Build outputs
+/build/
+/native-desktop/build/
+*.exe
+*.obj
+*.pdb
+.vs/
+
+/build-audit/
