@@ -23,7 +23,7 @@ endif()
 if(MSVC)
   target_compile_options(lx_core PRIVATE /W4 /permissive-)
 else()
-  target_compile_options(lx_core PRIVATE -Wall -Wextra -Wpedantic)
+  target_compile_options(lx_core PRIVATE -Wall -Wextra -Wpedantic -Wno-misleading-indentation -Wno-cast-function-type)
 endif()
 
 if(WIN32)
@@ -53,6 +53,7 @@ endif()
 
 include(GNUInstallDirs)
 install(TARGETS lx-music RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
+
 
 
 

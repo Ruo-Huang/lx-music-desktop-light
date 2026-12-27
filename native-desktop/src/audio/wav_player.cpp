@@ -23,13 +23,11 @@ bool WavPlayer::start(const std::filesystem::path& path,std::string* error,const
   log("WASAPI started format="+std::to_string(output_.sampleRate())+"/"+std::to_string(output_.channels())+"/"+std::to_string(output_.bitsPerSample())); b=convertToDevice(b,output_.sampleRate(),output_.channels(),output_.bitsPerSample()); log("converted frames="+std::to_string(b.frameCount)); running_=true; thread_=std::thread(&WavPlayer::run,this,std::move(b)); return true;
 }
 void WavPlayer::run(PcmBuffer b){const std::uint32_t frameBytes=b.channels*(b.bitsPerSample/8);std::uint32_t pos=0;while(running_&&pos<b.frameCount){std::uint32_t n=std::min<std::uint32_t>(1024,b.frameCount-pos);std::uint32_t written=output_.write(b.bytes.data()+static_cast<std::size_t>(pos)*frameBytes,n,frameBytes);if(!written){Sleep(2);continue;}pos+=written;
-#ifdef _WIN32
-Sleep(static_cast<DWORD>(1000.0*n/b.sampleRate));
-#endif
 }output_.stop();log("playback finished");running_=false;}
 void WavPlayer::log(const std::string& message){if(logPath_.empty())return;std::ofstream f(logPath_,std::ios::app);if(f)f<<message<<'\n';}
 void WavPlayer::stop(){running_=false;if(thread_.joinable())thread_.join();output_.stop();}
 }
+
 
 
 

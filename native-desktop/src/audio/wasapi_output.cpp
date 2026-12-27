@@ -4,12 +4,15 @@
 #include <mmdeviceapi.h>
 #include <audioclient.h>
 #include <cstring>
-#pragma comment(lib,"ole32.lib")
+
 #endif
 namespace lx::audio {
 WasapiOutput::~WasapiOutput(){stop();}
 bool WasapiOutput::initialize(std::uint32_t sampleRate,std::uint16_t channels,std::uint16_t bitsPerSample){
-  errorCode_=0;
+  errorCode_=0; (void)sampleRate; (void)channels; (void)bitsPerSample;
+#ifndef _WIN32
+  (void)sampleRate; (void)channels; (void)bitsPerSample;
+#endif
 #ifdef _WIN32
  HRESULT initHr=CoInitializeEx(nullptr,COINIT_MULTITHREADED); if(FAILED(initHr)){errorCode_=static_cast<std::uint32_t>(initHr); return false;}
  IMMDeviceEnumerator* e=nullptr; HRESULT hr=CoCreateInstance(__uuidof(MMDeviceEnumerator),nullptr,CLSCTX_ALL,__uuidof(IMMDeviceEnumerator),(void**)&e); if(FAILED(hr)){errorCode_=static_cast<std::uint32_t>(hr); return false;}
@@ -36,6 +39,9 @@ void WasapiOutput::stop(){
 #endif
 }
 }
+
+
+
 
 
 
