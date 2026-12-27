@@ -1,7 +1,2 @@
-Artifact: lx-music-native-win64.exe
-Source commit: 00eb65f
-Compiler: MinGW-w64 GCC 13.2.0
-Configuration: Release, LX_ENABLE_TESTS=OFF
-SHA256: 32222F7868CBF4C6DFCEA76E8E584D2F3AF1D27640CB1E3C1D4850C3762B76F2
-
-This artifact is unsigned. Verify the SHA256 before execution.
+The unsigned local executable was quarantined by Kaspersky as Trojan.Win32.Generic and is intentionally not included in this repository.
+Rebuild from source in GitHub Actions after the alert is reviewed.

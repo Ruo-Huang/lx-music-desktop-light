@@ -10,3 +10,5 @@
 
 /build-release/
 /build-audit/
+
+/dist/*.exe
