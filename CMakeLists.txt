@@ -10,9 +10,14 @@ add_library(lx_core
   native-desktop/src/core/player_state.cpp
   native-desktop/src/storage/settings.cpp
   native-desktop/src/audio/audio_engine.cpp
+  native-desktop/src/audio/wasapi_output.cpp
+  native-desktop/src/storage/sqlite_compat.cpp
 )
 target_include_directories(lx_core PUBLIC native-desktop/src)
 target_compile_definitions(lx_core PUBLIC UNICODE _UNICODE NOMINMAX WIN32_LEAN_AND_MEAN)
+if(UNIX AND NOT APPLE)
+  target_link_libraries(lx_core PRIVATE dl)
+endif()
 if(MSVC)
   target_compile_options(lx_core PRIVATE /W4 /permissive-)
 else()
@@ -43,3 +48,7 @@ endif()
 
 include(GNUInstallDirs)
 install(TARGETS lx-music RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
+
+
+
+
