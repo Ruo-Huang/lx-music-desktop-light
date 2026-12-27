@@ -6,25 +6,14 @@
 #include <vector>
 #include "../../audio/wav_player.h"
 #include "../../storage/database_migration.h"
-namespace {
-std::vector<std::string> g_songs;
-std::wstring wide(const std::string& s){if(s.empty())return L"";int n=MultiByteToWideChar(CP_UTF8,0,s.data(),(int)s.size(),nullptr,0);std::wstring w(n,L' ');MultiByteToWideChar(CP_UTF8,0,s.data(),(int)s.size(),w.data(),n);return w;}
-LRESULT CALLBACK window_proc(HWND hwnd,UINT message,WPARAM wparam,LPARAM lparam){
- if(message==WM_DESTROY){PostQuitMessage(0);return 0;}
- if(message==WM_PAINT){PAINTSTRUCT ps{};HDC dc=BeginPaint(hwnd,&ps);RECT r{};GetClientRect(hwnd,&r);FillRect(dc,&r,(HBRUSH)(COLOR_WINDOW+1));SetBkMode(dc,TRANSPARENT);SetTextColor(dc,RGB(32,32,36));HFONT font=CreateFontW(28,0,0,0,FW_SEMIBOLD,FALSE,FALSE,FALSE,DEFAULT_CHARSET,OUT_DEFAULT_PRECIS,CLIP_DEFAULT_PRECIS,CLEARTYPE_QUALITY,DEFAULT_PITCH,L"Segoe UI");auto old=SelectObject(dc,font);TextOutW(dc,32,24,L"LX Music Native",15);SelectObject(dc,old);DeleteObject(font);TextOutW(dc,34,70,L"Windows 11 原生播放列表",18);EndPaint(hwnd,&ps);return 0;}
- return DefWindowProcW(hwnd,message,wparam,lparam);
+namespace { std::vector<std::string> g_songs; HWND g_list=nullptr; HFONT g_font=nullptr; std::wstring wide(const std::string& s){if(s.empty())return L"";int n=MultiByteToWideChar(CP_UTF8,0,s.data(),(int)s.size(),nullptr,0);std::wstring w(n,L' ');MultiByteToWideChar(CP_UTF8,0,s.data(),(int)s.size(),w.data(),n);return w;}
+void draw_text(HDC dc,int x,int y,const wchar_t* text,COLORREF color){SetTextColor(dc,color);SetBkMode(dc,TRANSPARENT);TextOutW(dc,x,y,text,(int)wcslen(text));}
+LRESULT CALLBACK window_proc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp){
+ if(msg==WM_DESTROY){PostQuitMessage(0);return 0;}
+ if(msg==WM_MEASUREITEM){auto* m=reinterpret_cast<MEASUREITEMSTRUCT*>(lp);m->itemHeight=42;return TRUE;}
+ if(msg==WM_DRAWITEM){auto* d=reinterpret_cast<DRAWITEMSTRUCT*>(lp);if(d->hwndItem==g_list&&d->itemID<g_songs.size()){COLORREF bg=(d->itemState&ODS_SELECTED)?RGB(68,86,110):((d->itemID%2)?RGB(35,38,44):RGB(31,34,40));FillRect(d->hDC,&d->rcItem,CreateSolidBrush(bg));auto old=SelectObject(d->hDC,g_font);draw_text(d->hDC,d->rcItem.left+16,d->rcItem.top+12,wide(g_songs[d->itemID]).c_str(),(d->itemState&ODS_SELECTED)?RGB(255,255,255):RGB(220,224,230));SelectObject(d->hDC,old);return TRUE;}return FALSE;}
+ if(msg==WM_PAINT){PAINTSTRUCT ps{};HDC dc=BeginPaint(hwnd,&ps);RECT r{};GetClientRect(hwnd,&r);FillRect(dc,&r,CreateSolidBrush(RGB(31,34,40)));auto old=SelectObject(dc,g_font);draw_text(dc,22,20,L"LX Music",RGB(245,166,35));draw_text(dc,24,70,L"我的音乐",RGB(230,232,236));draw_text(dc,24,112,L"本地音乐",RGB(230,232,236));draw_text(dc,24,154,L"播放列表",RGB(230,232,236));draw_text(dc,260,20,L"搜索歌曲、歌手或专辑",RGB(150,155,165));draw_text(dc,260,r.bottom-48,L"◀   ▶     暂停     音量     播放列表",RGB(220,224,230));SelectObject(dc,old);EndPaint(hwnd,&ps);return 0;}
+ return DefWindowProcW(hwnd,msg,wp,lp); }
 }
-}
-int WINAPI WinMain(HINSTANCE instance,HINSTANCE,LPSTR,int show){
- HANDLE mutex=CreateMutexW(nullptr,TRUE,L"Local\\LXMusicNative.SingleInstance");if(!mutex||GetLastError()==ERROR_ALREADY_EXISTS){if(mutex)CloseHandle(mutex);return 0;}
- int argc=0;LPWSTR* args=CommandLineToArgvW(GetCommandLineW(),&argc);std::filesystem::path dbPath;std::filesystem::path wavPath;bool testAudio=false;
- if(args&&argc>1){std::wstring command=args[1];if(command==L"--test-db"&&argc>2)dbPath=args[2];else if(command==L"--test-audio"&&argc>2){wavPath=args[2];testAudio=true;}else if(command.size()>4)wavPath=args[1];}
- if(args)LocalFree(args);
- if(!dbPath.empty())g_songs=lx::storage::DatabaseMigration::playlistPreview(dbPath);
- const wchar_t* cls=L"LXMusicNativeWindow";WNDCLASSW wc{};wc.hInstance=instance;wc.lpfnWndProc=window_proc;wc.lpszClassName=cls;wc.hCursor=LoadCursor(nullptr,IDC_ARROW);wc.hbrBackground=(HBRUSH)(COLOR_WINDOW+1);RegisterClassW(&wc);
- std::wstring title=L"LX Music Native - Windows 11";if(!g_songs.empty())title+=L" ("+std::to_wstring(g_songs.size())+L" 首)";HWND hwnd=CreateWindowExW(0,cls,title.c_str(),WS_OVERLAPPEDWINDOW,CW_USEDEFAULT,CW_USEDEFAULT,1180,760,nullptr,nullptr,instance,nullptr);if(!hwnd){CloseHandle(mutex);return 1;}
- if(!g_songs.empty()){HWND list=CreateWindowExW(WS_EX_CLIENTEDGE,L"LISTBOX",nullptr,WS_CHILD|WS_VISIBLE|WS_VSCROLL|LBS_NOINTEGRALHEIGHT|LBS_NOTIFY,24,110,1110,570,hwnd,nullptr,instance,nullptr);for(const auto& song:g_songs){auto w=wide(song);SendMessageW(list,LB_ADDSTRING,0,reinterpret_cast<LPARAM>(w.c_str()));}}
- lx::audio::WavPlayer player;if(testAudio){wchar_t temp[MAX_PATH]{};GetTempPathW(MAX_PATH,temp);std::string error;player.start(wavPath,&error,std::filesystem::path(temp)/L"lx-music-native-test.log");}
- ShowWindow(hwnd,show);UpdateWindow(hwnd);MSG msg{};while(GetMessageW(&msg,nullptr,0,0)>0){TranslateMessage(&msg);DispatchMessageW(&msg);}player.stop();CloseHandle(mutex);return (int)msg.wParam;
-}
+int WINAPI WinMain(HINSTANCE instance,HINSTANCE,LPSTR,int show){HANDLE mutex=CreateMutexW(nullptr,TRUE,L"Local\\LXMusicNative.SingleInstance");if(!mutex||GetLastError()==ERROR_ALREADY_EXISTS){if(mutex)CloseHandle(mutex);return 0;}int argc=0;LPWSTR* args=CommandLineToArgvW(GetCommandLineW(),&argc);std::filesystem::path dbPath,wavPath;bool testAudio=false;if(args&&argc>1){std::wstring c=args[1];if(c==L"--test-db"&&argc>2)dbPath=args[2];else if(c==L"--test-audio"&&argc>2){wavPath=args[2];testAudio=true;}else if(c.size()>4)wavPath=args[1];}if(args)LocalFree(args);if(!dbPath.empty())g_songs=lx::storage::DatabaseMigration::playlistPreview(dbPath);const wchar_t* cls=L"LXMusicNativeWindow";WNDCLASSW wc{};wc.hInstance=instance;wc.lpfnWndProc=window_proc;wc.lpszClassName=cls;wc.hCursor=LoadCursor(nullptr,IDC_ARROW);wc.hbrBackground=CreateSolidBrush(RGB(31,34,40));RegisterClassW(&wc);std::wstring title=L"LX Music Native - Windows 11";if(!g_songs.empty())title+=L" ("+std::to_wstring(g_songs.size())+L" 首)";HWND hwnd=CreateWindowExW(0,cls,title.c_str(),WS_OVERLAPPEDWINDOW,CW_USEDEFAULT,CW_USEDEFAULT,1180,760,nullptr,nullptr,instance,nullptr);if(!hwnd){CloseHandle(mutex);return 1;}g_font=CreateFontW(15,0,0,0,FW_NORMAL,FALSE,FALSE,FALSE,DEFAULT_CHARSET,OUT_DEFAULT_PRECIS,CLIP_DEFAULT_PRECIS,CLEARTYPE_QUALITY,DEFAULT_PITCH,L"Segoe UI");g_list=CreateWindowExW(WS_EX_CLIENTEDGE,L"LISTBOX",nullptr,WS_CHILD|WS_VISIBLE|WS_VSCROLL|LBS_OWNERDRAWFIXED|LBS_NOINTEGRALHEIGHT|LBS_NOTIFY,230,62,920,610,hwnd,nullptr,instance,nullptr);for(std::size_t i=0;i<g_songs.size();++i)SendMessageW(g_list,LB_ADDSTRING,0,0);lx::audio::WavPlayer player;if(testAudio){wchar_t temp[MAX_PATH]{};GetTempPathW(MAX_PATH,temp);std::string error;player.start(wavPath,&error,std::filesystem::path(temp)/L"lx-music-native-test.log");}ShowWindow(hwnd,show);UpdateWindow(hwnd);MSG m{};while(GetMessageW(&m,nullptr,0,0)>0){TranslateMessage(&m);DispatchMessageW(&m);}player.stop();if(g_font)DeleteObject(g_font);CloseHandle(mutex);return (int)m.wParam;}
 #endif
