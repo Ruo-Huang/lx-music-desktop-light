@@ -1,0 +1,9 @@
+#include "database_migration.h"
+#include <algorithm>
+#include <cctype>
+#include <fstream>
+namespace lx::storage {
+namespace { std::string lower(std::string s){std::transform(s.begin(),s.end(),s.begin(),[](unsigned char c){return static_cast<char>(std::tolower(c));});return s;} void classify(const std::string& table,MigrationReport& r){auto n=lower(table);if(n.find("playlist")!=std::string::npos||n.find("songlist")!=std::string::npos||n.find("歌单")!=std::string::npos)r.playlists.push_back(table);if(n.find("favorite")!=std::string::npos||n.find("star")!=std::string::npos||n.find("collect")!=std::string::npos||n.find("喜欢")!=std::string::npos)r.favorites.push_back(table);if(n.find("setting")!=std::string::npos||n.find("config")!=std::string::npos||n.find("配置")!=std::string::npos)r.settings.push_back(table);if(n.find("download")!=std::string::npos||n.find("cache")!=std::string::npos||n.find("下载")!=std::string::npos)r.downloads.push_back(table);}}
+MigrationReport DatabaseMigration::inspect(const std::filesystem::path& path){MigrationReport r;r.database=path;SqliteCompat db; if(!db.openReadOnly(path)){r.error="unable to open SQLite database";return r;}r.opened=true;std::string error;r.tables=db.tableNames(&error);if(!error.empty())r.error=error;for(const auto& t:r.tables)classify(t,r);return r;}
+bool DatabaseMigration::writeJson(const MigrationReport& r,const std::filesystem::path& output){std::ofstream f(output,std::ios::trunc);if(!f)return false;auto write=[&](const char* key,const std::vector<std::string>& values){f<<"\""<<key<<"\":[";for(std::size_t i=0;i<values.size();++i){if(i)f<<',';f<<'\"'<<values[i]<<'\"';}f<<']';};f<<"{\"database\":\""<<r.database.string()<<"\",\"opened\":"<<(r.opened?"true":"false")<<",\"error\":\""<<r.error<<"\",";write("tables",r.tables);f<<',';write("playlists",r.playlists);f<<',';write("favorites",r.favorites);f<<',';write("settings",r.settings);f<<',';write("downloads",r.downloads);f<<"}\n";return true;}
+}

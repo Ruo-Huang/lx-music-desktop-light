@@ -27,3 +27,12 @@ GitHub Actions 会在 Windows Runner 上生成 `lx-music-native-win64.exe` 和 `
 ```powershell
 lx-music.exe --test-audio C:\Music\demo.wav
 ```
+## SQLite 迁移测试
+
+不修改旧数据库，生成表结构分类报告：
+
+```powershell
+lx-music.exe --test-db C:\path\旧版\data.db
+```
+
+报告位置：`%TEMP%\lx-music-native-db-report.json`。报告包含所有表，以及识别为播放列表、收藏、设置和下载候选的表名。
