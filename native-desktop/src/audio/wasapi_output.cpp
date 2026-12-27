@@ -9,13 +9,14 @@
 namespace lx::audio {
 WasapiOutput::~WasapiOutput(){stop();}
 bool WasapiOutput::initialize(std::uint32_t sampleRate,std::uint16_t channels,std::uint16_t bitsPerSample){
+  errorCode_=0;
 #ifdef _WIN32
- if(FAILED(CoInitializeEx(nullptr,COINIT_MULTITHREADED))) return false;
- IMMDeviceEnumerator* e=nullptr; if(FAILED(CoCreateInstance(__uuidof(MMDeviceEnumerator),nullptr,CLSCTX_ALL,__uuidof(IMMDeviceEnumerator),(void**)&e))) return false;
- IMMDevice* d=nullptr; HRESULT hr=e->GetDefaultAudioEndpoint(eRender,eConsole,&d); e->Release(); if(FAILED(hr)) return false;
+ HRESULT initHr=CoInitializeEx(nullptr,COINIT_MULTITHREADED); if(FAILED(initHr)){errorCode_=static_cast<std::uint32_t>(initHr); return false;}
+ IMMDeviceEnumerator* e=nullptr; HRESULT hr=CoCreateInstance(__uuidof(MMDeviceEnumerator),nullptr,CLSCTX_ALL,__uuidof(IMMDeviceEnumerator),(void**)&e); if(FAILED(hr)){errorCode_=static_cast<std::uint32_t>(hr); return false;}
+ IMMDevice* d=nullptr; hr=e->GetDefaultAudioEndpoint(eRender,eConsole,&d); e->Release(); if(FAILED(hr)) return false;
  IAudioClient* c=nullptr; hr=d->Activate(__uuidof(IAudioClient),CLSCTX_ALL,nullptr,(void**)&c); d->Release(); if(FAILED(hr)) return false;
- WAVEFORMATEX f{}; f.wFormatTag=WAVE_FORMAT_PCM; f.nChannels=channels; f.nSamplesPerSec=sampleRate; f.wBitsPerSample=bitsPerSample; f.nBlockAlign=static_cast<WORD>(channels*(bitsPerSample/8)); f.nAvgBytesPerSec=f.nSamplesPerSec*f.nBlockAlign; hr=c->Initialize(AUDCLNT_SHAREMODE_SHARED,0,10000000,0,&f,nullptr); if(FAILED(hr)){c->Release();return false;}
- IAudioRenderClient* r=nullptr; c->GetService(__uuidof(IAudioRenderClient),(void**)&r); c->GetBufferSize(&bufferFrames_); client_=c; render_=r; ready_=r!=nullptr; if(ready_&&FAILED(c->Start())){ready_=false;} return ready_;
+ WAVEFORMATEX f{}; f.wFormatTag=WAVE_FORMAT_PCM; f.nChannels=channels; f.nSamplesPerSec=sampleRate; f.wBitsPerSample=bitsPerSample; f.nBlockAlign=static_cast<WORD>(channels*(bitsPerSample/8)); f.nAvgBytesPerSec=f.nSamplesPerSec*f.nBlockAlign; hr=c->Initialize(AUDCLNT_SHAREMODE_SHARED,AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM | AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY,10000000,0,&f,nullptr); if(FAILED(hr)){errorCode_=static_cast<std::uint32_t>(hr); c->Release();return false;}
+ IAudioRenderClient* r=nullptr; c->GetService(__uuidof(IAudioRenderClient),(void**)&r); c->GetBufferSize(&bufferFrames_); client_=c; render_=r; ready_=r!=nullptr; if(!ready_){errorCode_=static_cast<std::uint32_t>(E_FAIL);return false;} HRESULT startHr=c->Start(); if(FAILED(startHr)){errorCode_=static_cast<std::uint32_t>(startHr);ready_=false;} return ready_;
 #else
  return false;
 #endif
@@ -35,5 +36,6 @@ void WasapiOutput::stop(){
 #endif
 }
 }
+
 
 
