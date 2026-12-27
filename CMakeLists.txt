@@ -11,6 +11,8 @@ add_library(lx_core
   native-desktop/src/storage/settings.cpp
   native-desktop/src/audio/audio_engine.cpp
   native-desktop/src/audio/wasapi_output.cpp
+  native-desktop/src/audio/wav_decoder.cpp
+  native-desktop/src/audio/wav_player.cpp
   native-desktop/src/storage/sqlite_compat.cpp
 )
 target_include_directories(lx_core PUBLIC native-desktop/src)
@@ -48,6 +50,7 @@ endif()
 
 include(GNUInstallDirs)
 install(TARGETS lx-music RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
+
 
 
 

@@ -1,0 +1,7 @@
+#include "wav_decoder.h"
+#include <cstring>
+#include <fstream>
+namespace lx::audio {
+namespace { std::uint32_t u32(const std::uint8_t* p){return p[0]|(p[1]<<8)|(p[2]<<16)|(p[3]<<24);} std::uint16_t u16(const std::uint8_t* p){return p[0]|(p[1]<<8);} }
+bool WavDecoder::decode(const std::filesystem::path& path,PcmBuffer& out,std::string* error){std::ifstream f(path,std::ios::binary);if(!f){if(error)*error="cannot open WAV";return false;}char riff[4],wave[4];f.read(riff,4);std::uint32_t size{};f.read(reinterpret_cast<char*>(&size),4);f.read(wave,4);if(std::memcmp(riff,"RIFF",4)||std::memcmp(wave,"WAVE",4)){if(error)*error="unsupported WAV header";return false;}bool fmt=false,data=false;std::uint16_t format=0;std::uint32_t rate=0,byteRate=0;std::uint16_t channels=0,bits=0;while(f&&(!fmt||!data)){char id[4];std::uint32_t n{};f.read(id,4);f.read(reinterpret_cast<char*>(&n),4);if(!f)break;std::vector<std::uint8_t> b(n);f.read(reinterpret_cast<char*>(b.data()),n);if(std::memcmp(id,"fmt ",4)==0&&n>=16){format=u16(b.data());channels=u16(b.data()+2);rate=u32(b.data()+4);byteRate=u32(b.data()+8);bits=u16(b.data()+14);fmt=true;}else if(std::memcmp(id,"data",4)==0){out.bytes=std::move(b);data=true;} }if(!fmt||!data||format!=1||channels==0||rate==0||(bits!=16&&bits!=24&&bits!=32)){if(error)*error="WAV must be uncompressed PCM 16/24/32-bit";return false;}out.sampleRate=rate;out.channels=channels;out.bitsPerSample=bits;out.frameCount=static_cast<std::uint32_t>(out.bytes.size()/(channels*(bits/8)));(void)byteRate;return true;}
+}

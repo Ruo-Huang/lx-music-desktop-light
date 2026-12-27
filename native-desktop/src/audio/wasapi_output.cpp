@@ -3,24 +3,36 @@
 #include <windows.h>
 #include <mmdeviceapi.h>
 #include <audioclient.h>
-#include <avrt.h>
+#include <cstring>
 #pragma comment(lib,"ole32.lib")
 #endif
 namespace lx::audio {
 WasapiOutput::~WasapiOutput(){stop();}
 bool WasapiOutput::initialize(){
 #ifdef _WIN32
- if(FAILED(CoInitializeEx(nullptr,COINIT_MULTITHREADED))) return false; IMMDeviceEnumerator* e=nullptr; if(FAILED(CoCreateInstance(__uuidof(MMDeviceEnumerator),nullptr,CLSCTX_ALL,__uuidof(IMMDeviceEnumerator),(void**)&e))) return false; IMMDevice* d=nullptr; HRESULT hr=e->GetDefaultAudioEndpoint(eRender,eConsole,&d); e->Release(); if(FAILED(hr)) return false; IAudioClient* c=nullptr; hr=d->Activate(__uuidof(IAudioClient),CLSCTX_ALL,nullptr,(void**)&c); d->Release(); if(FAILED(hr)) return false; WAVEFORMATEX* f=nullptr; c->GetMixFormat(&f); hr=c->Initialize(AUDCLNT_SHAREMODE_SHARED,0,10000000,0,f,nullptr); CoTaskMemFree(f); if(FAILED(hr)){c->Release();return false;} IAudioRenderClient* r=nullptr; c->GetService(__uuidof(IAudioRenderClient),(void**)&r); client_=c; render_=r; ready_=r!=nullptr; if(ready_) c->Start(); return ready_;
+ if(FAILED(CoInitializeEx(nullptr,COINIT_MULTITHREADED))) return false;
+ IMMDeviceEnumerator* e=nullptr; if(FAILED(CoCreateInstance(__uuidof(MMDeviceEnumerator),nullptr,CLSCTX_ALL,__uuidof(IMMDeviceEnumerator),(void**)&e))) return false;
+ IMMDevice* d=nullptr; HRESULT hr=e->GetDefaultAudioEndpoint(eRender,eConsole,&d); e->Release(); if(FAILED(hr)) return false;
+ IAudioClient* c=nullptr; hr=d->Activate(__uuidof(IAudioClient),CLSCTX_ALL,nullptr,(void**)&c); d->Release(); if(FAILED(hr)) return false;
+ WAVEFORMATEX* f=nullptr; c->GetMixFormat(&f); hr=c->Initialize(AUDCLNT_SHAREMODE_SHARED,0,10000000,0,f,nullptr); CoTaskMemFree(f); if(FAILED(hr)){c->Release();return false;}
+ IAudioRenderClient* r=nullptr; c->GetService(__uuidof(IAudioRenderClient),(void**)&r); c->GetBufferSize(&bufferFrames_); client_=c; render_=r; ready_=r!=nullptr; return ready_;
 #else
  return false;
 #endif
 }
-bool WasapiOutput::write(const float*,std::uint32_t){return ready_;}
+bool WasapiOutput::write(const std::uint8_t* bytes,std::uint32_t frames,std::uint32_t bytesPerFrame){
+#ifdef _WIN32
+ if(!ready_||!bytes)return false; auto* c=static_cast<IAudioClient*>(client_); auto* r=static_cast<IAudioRenderClient*>(render_); UINT32 padding=0; if(FAILED(c->GetCurrentPadding(&padding)))return false; UINT32 available=bufferFrames_-padding; UINT32 count=frames<available?frames:available; if(!count)return true; BYTE* dst=nullptr; if(FAILED(r->GetBuffer(count,&dst)))return false; std::memcpy(dst,bytes,count*bytesPerFrame); r->ReleaseBuffer(count,0); return true;
+#else
+ (void)bytes;(void)frames;(void)bytesPerFrame;return false;
+#endif
+}
 void WasapiOutput::stop(){
 #ifdef _WIN32
- if(client_) static_cast<IAudioClient*>(client_)->Stop(); if(render_)static_cast<IAudioRenderClient*>(render_)->Release(); if(client_)static_cast<IAudioClient*>(client_)->Release(); client_=nullptr;render_=nullptr;ready_=false;CoUninitialize();
+ if(client_)static_cast<IAudioClient*>(client_)->Stop(); if(render_)static_cast<IAudioRenderClient*>(render_)->Release(); if(client_)static_cast<IAudioClient*>(client_)->Release(); client_=nullptr;render_=nullptr;ready_=false;bufferFrames_=0;CoUninitialize();
 #else
  ready_=false;
 #endif
 }
 }
+
