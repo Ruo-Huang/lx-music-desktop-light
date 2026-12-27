@@ -100,6 +100,7 @@ jobs:
           Get-FileHash *.exe,*.7z -Algorithm MD5 | Format-List
 
   Windows_7:
+    if: ${{ false }} # retired, Windows 11 native is the supported target
     name: Windows_7
     runs-on: windows-latest
     env:
@@ -165,6 +166,7 @@ jobs:
           Get-FileHash *.exe,*.7z -Algorithm MD5 | Format-List
 
   Mac:
+    if: ${{ false }} # retired, Windows 11 native is the supported target
     name: Mac
     runs-on: macos-latest
     # needs: CheckCode
@@ -213,6 +215,7 @@ jobs:
           md5 *.dmg
 
   Linux:
+    if: ${{ false }} # retired, Windows 11 native is the supported target
     name: Linux
     runs-on: ubuntu-latest
     # needs: CheckCode
