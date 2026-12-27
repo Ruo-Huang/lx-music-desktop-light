@@ -7,3 +7,6 @@
 .vs/
 
 /build-audit/
+
+/build-release/
+/build-audit/
