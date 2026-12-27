@@ -19,3 +19,11 @@ ctest --test-dir build-native --output-on-failure
 ```
 
 GitHub Actions 会在 Windows Runner 上生成 `lx-music-native-win64.exe` 和 `SHA256SUM.txt`，下载后应先校验 SHA-256。
+
+## 已验证的音频路径
+
+标准 PCM WAV 已通过 Windows 11 WASAPI 播放验证。程序会根据设备混音格式自动转换采样率、声道和位深。测试模式会把诊断写入 `%TEMP%\lx-music-native-test.log`。
+
+```powershell
+lx-music.exe --test-audio C:\Music\demo.wav
+```

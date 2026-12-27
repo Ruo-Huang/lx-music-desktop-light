@@ -25,5 +25,8 @@ void SqliteCompat::close(){if(db_&&closeFn_) closeFn_(db_); db_=nullptr; closeFn
  if(library_) dlclose(library_);
 #endif
  library_=nullptr;}
+std::vector<std::string> SqliteCompat::tableNames(std::string* error){std::vector<std::string> names;for(const auto& row:query("SELECT name FROM sqlite_master WHERE type=\"table\" ORDER BY name",error)){auto it=row.values.find("name");if(it!=row.values.end())names.push_back(it->second);}return names;}
 std::vector<Row> SqliteCompat::query(std::string sql,std::string* error){std::vector<Row> rows; if(!db_){if(error)*error="database is not open";return rows;} struct Context{std::vector<Row>* rows;}; Context ctx{&rows}; char* msg=nullptr; auto cb=[](void* opaque,int count,char** values,char** names)->int{auto* c=static_cast<Context*>(opaque);Row row;for(int i=0;i<count;++i)row.values[names[i]?names[i]:""]=values[i]?values[i]:"";c->rows->push_back(std::move(row));return 0;}; int rc=execFn_(db_,sql.c_str(),cb,&ctx,&msg); if(rc!=SQLITE_OK&&error){*error=msg?msg:"sqlite query failed";} if(msg&&freeFn_)freeFn_(msg); return rows;}
 }
+
+
