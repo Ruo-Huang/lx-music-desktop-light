@@ -38,6 +38,9 @@ else()
   target_compile_definitions(lx-music PRIVATE LX_PLATFORM_HEADLESS=1)
 endif()
 target_link_libraries(lx-music PRIVATE lx_core)
+if(MINGW)
+  target_link_options(lx-music PRIVATE -static-libgcc -static-libstdc++)
+endif()
 
 if(LX_ENABLE_TESTS)
   enable_testing()
@@ -50,6 +53,7 @@ endif()
 
 include(GNUInstallDirs)
 install(TARGETS lx-music RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
+
 
 
 
