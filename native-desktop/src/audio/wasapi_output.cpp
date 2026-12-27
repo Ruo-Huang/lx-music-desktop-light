@@ -8,14 +8,14 @@
 #endif
 namespace lx::audio {
 WasapiOutput::~WasapiOutput(){stop();}
-bool WasapiOutput::initialize(){
+bool WasapiOutput::initialize(std::uint32_t sampleRate,std::uint16_t channels,std::uint16_t bitsPerSample){
 #ifdef _WIN32
  if(FAILED(CoInitializeEx(nullptr,COINIT_MULTITHREADED))) return false;
  IMMDeviceEnumerator* e=nullptr; if(FAILED(CoCreateInstance(__uuidof(MMDeviceEnumerator),nullptr,CLSCTX_ALL,__uuidof(IMMDeviceEnumerator),(void**)&e))) return false;
  IMMDevice* d=nullptr; HRESULT hr=e->GetDefaultAudioEndpoint(eRender,eConsole,&d); e->Release(); if(FAILED(hr)) return false;
  IAudioClient* c=nullptr; hr=d->Activate(__uuidof(IAudioClient),CLSCTX_ALL,nullptr,(void**)&c); d->Release(); if(FAILED(hr)) return false;
- WAVEFORMATEX* f=nullptr; c->GetMixFormat(&f); hr=c->Initialize(AUDCLNT_SHAREMODE_SHARED,0,10000000,0,f,nullptr); CoTaskMemFree(f); if(FAILED(hr)){c->Release();return false;}
- IAudioRenderClient* r=nullptr; c->GetService(__uuidof(IAudioRenderClient),(void**)&r); c->GetBufferSize(&bufferFrames_); client_=c; render_=r; ready_=r!=nullptr; return ready_;
+ WAVEFORMATEX f{}; f.wFormatTag=WAVE_FORMAT_PCM; f.nChannels=channels; f.nSamplesPerSec=sampleRate; f.wBitsPerSample=bitsPerSample; f.nBlockAlign=static_cast<WORD>(channels*(bitsPerSample/8)); f.nAvgBytesPerSec=f.nSamplesPerSec*f.nBlockAlign; hr=c->Initialize(AUDCLNT_SHAREMODE_SHARED,0,10000000,0,&f,nullptr); if(FAILED(hr)){c->Release();return false;}
+ IAudioRenderClient* r=nullptr; c->GetService(__uuidof(IAudioRenderClient),(void**)&r); c->GetBufferSize(&bufferFrames_); client_=c; render_=r; ready_=r!=nullptr; if(ready_&&FAILED(c->Start())){ready_=false;} return ready_;
 #else
  return false;
 #endif
@@ -35,4 +35,5 @@ void WasapiOutput::stop(){
 #endif
 }
 }
+
 
