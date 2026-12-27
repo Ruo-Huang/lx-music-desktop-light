@@ -165,3 +165,16 @@
 ---
 
 若对此有疑问请 mail to: lyswhut+qq.com (请将 `+` 替换为 `@`)
+
+## C++ 原生桌面重构
+
+Windows 11 原生重构位于 [`native-desktop/`](native-desktop/)。它与现有 Electron 版本并行保留，当前包含：
+
+- C++20 + CMake 构建
+- Win32 Windows 11 主窗口和单实例
+- SQLite 只读兼容层
+- WASAPI 音频输出初始化层
+- 播放器状态与线程安全事件总线
+- GitHub Actions Windows Release 构建和 SHA-256 校验产物
+
+构建入口和阶段性说明见 [`native-desktop/README.md`](native-desktop/README.md)。

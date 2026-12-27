@@ -1,0 +1,21 @@
+# Native Desktop
+
+这是 LX Music 的 C++20 Windows 11 原生桌面重构目录。原 Electron 工程仍位于仓库原有目录，两个版本并行维护以保证兼容迁移。
+
+## 目录
+
+- `src/core` 播放器状态和事件总线
+- `src/storage` 配置与 SQLite 兼容读取
+- `src/audio` 音频引擎与 WASAPI 输出
+- `src/platform/windows` Win32 主窗口
+- `tests` 核心 smoke tests
+
+## 构建
+
+```powershell
+cmake -S . -B build-native -G "MinGW Makefiles" -DCMAKE_BUILD_TYPE=Release
+cmake --build build-native --parallel
+ctest --test-dir build-native --output-on-failure
+```
+
+GitHub Actions 会在 Windows Runner 上生成 `lx-music-native-win64.exe` 和 `SHA256SUM.txt`，下载后应先校验 SHA-256。
