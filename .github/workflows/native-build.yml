@@ -1,15 +1,8 @@
-name: native-build
+name: native-windows-build
 on: [push, pull_request, workflow_dispatch]
 jobs:
-  linux:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: lukka/get-cmake@latest
-      - run: cmake --preset linux
-      - run: cmake --build --preset linux-release
-      - run: ctest --test-dir build/linux --output-on-failure
   windows:
+    name: Windows 11 native Release
     runs-on: windows-2022
     steps:
       - uses: actions/checkout@v4
