@@ -14,6 +14,7 @@ add_library(lx_core
   native-desktop/src/audio/wav_decoder.cpp
   native-desktop/src/audio/wav_player.cpp
   native-desktop/src/audio/media_decoder.cpp
+  native-desktop/src/platform/windows/windows_shell.cpp
   native-desktop/src/storage/sqlite_compat.cpp
   native-desktop/src/storage/database_locator.cpp
   native-desktop/src/storage/database_migration.cpp
@@ -46,6 +47,7 @@ if(WIN32)
 endif()
 if(MINGW)
   target_link_options(lx-music PRIVATE -static-libgcc -static-libstdc++)
+  set_target_properties(lx-music PROPERTIES OUTPUT_NAME "lx-music-native-win64")
 endif()
 
 if(LX_ENABLE_TESTS)
@@ -59,6 +61,7 @@ endif()
 
 include(GNUInstallDirs)
 install(TARGETS lx-music RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
+
 
 
 

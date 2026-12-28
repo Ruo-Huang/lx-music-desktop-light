@@ -1,0 +1,14 @@
+# Windows 平台功能进度
+
+- 系统托盘和托盘退出菜单基础已接入
+- 桌面歌词透明置顶窗口基础已接入
+- 多歌单会从 `playlists` 表自动读取，窗口顶部下拉框可切换歌单
+- `tools/import_local_music.py` 可扫描本地目录并生成可直接读取的 SQLite 播放列表
+- 播放/暂停、上一首、下一首支持 Windows 全局媒体按键，任务栏媒体会话仍待后续接入
+
+本地音乐导入示例
+
+```powershell
+python tools/import_local_music.py "D:\Music" "dist\local_music.db" --name "我的本地音乐"
+build-shell2\lx-music.exe --test-db "dist\local_music.db"
+```
