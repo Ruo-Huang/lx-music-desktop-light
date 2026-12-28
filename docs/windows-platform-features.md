@@ -14,3 +14,4 @@
 python tools/import_local_music.py "D:\Music" "dist\local_music.db" --name "我的本地音乐"
 build-shell2\lx-music.exe --test-db "dist\local_music.db"
 ```
+- 窗口顶部提供“搜索歌词”按钮，网络请求有超时限制，避免网络异常长时间阻塞播放界面
