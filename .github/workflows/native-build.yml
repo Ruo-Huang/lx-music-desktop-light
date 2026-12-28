@@ -14,7 +14,7 @@ jobs:
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force artifacts | Out-Null
-          Copy-Item build/windows-msvc/lx-music.exe artifacts/lx-music-native-win64.exe
+          Copy-Item build/windows-msvc/lx-music-native-win64.exe artifacts/lx-music-native-win64.exe
           (Get-FileHash artifacts/lx-music-native-win64.exe -Algorithm SHA256).Hash | Set-Content artifacts/SHA256SUM.txt
       - name: Upload verified Windows artifact
         uses: actions/upload-artifact@v4
