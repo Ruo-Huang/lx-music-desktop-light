@@ -1,4 +1,5 @@
 #include "wav_player.h"
+#include "media_decoder.h"
 #include <fstream>
 #include <cstring>
 #include <algorithm>
@@ -17,7 +18,7 @@ PcmBuffer convertToDevice(const PcmBuffer& src,std::uint32_t rate,std::uint16_t 
 WavPlayer::~WavPlayer(){stop();}
 bool WavPlayer::start(const std::filesystem::path& path,std::string* error,const std::filesystem::path& logPath){
   stop(); paused_=false; positionFrames_=0; logPath_=logPath; PcmBuffer b;
-  if(!WavDecoder::decode(path,b,error)){log("decode failed");return false;}
+  auto ext=path.extension().string(); std::transform(ext.begin(),ext.end(),ext.begin(),[](unsigned char c){return static_cast<char>(std::tolower(c));}); bool decoded=(ext==".wav")?WavDecoder::decode(path,b,error):MediaDecoder::decode(path,b,error); if(!decoded){log("decode failed");return false;}
   log("decoded WAV frames="+std::to_string(b.frameCount));
   if(!output_.initialize(b.sampleRate,b.channels,b.bitsPerSample)){if(error)*error="WASAPI initialization failed";log("WASAPI initialization failed hr=0x"+std::to_string(output_.errorCode()));return false;}
   log("WASAPI started format="+std::to_string(output_.sampleRate())+"/"+std::to_string(output_.channels())+"/"+std::to_string(output_.bitsPerSample())); b=convertToDevice(b,output_.sampleRate(),output_.channels(),output_.bitsPerSample()); log("converted frames="+std::to_string(b.frameCount)); totalFrames_=b.frameCount; running_=true; thread_=std::thread(&WavPlayer::run,this,std::move(b)); return true;
@@ -27,6 +28,7 @@ void WavPlayer::run(PcmBuffer b){const std::uint32_t frameBytes=b.channels*(b.bi
 void WavPlayer::log(const std::string& message){if(logPath_.empty())return;std::ofstream f(logPath_,std::ios::app);if(f)f<<message<<'\n';}
 void WavPlayer::stop(){running_=false;if(thread_.joinable())thread_.join();output_.stop();}
 }
+
 
 
 
