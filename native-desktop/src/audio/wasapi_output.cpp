@@ -24,7 +24,18 @@ bool WasapiOutput::initialize(std::uint32_t sampleRate,std::uint16_t channels,st
  return false;
 #endif
 }
-std::uint32_t WasapiOutput::write(const std::uint8_t* bytes,std::uint32_t frames,std::uint32_t bytesPerFrame){
+void WasapiOutput::reset(){
+#ifdef _WIN32
+ if(client_){auto* c=static_cast<IAudioClient*>(client_);c->Stop();c->Reset();c->Start();}
+#endif
+}
+void WasapiOutput::setVolume(float volume){
+#ifdef _WIN32
+ if(client_){ISimpleAudioVolume* v=nullptr;if(SUCCEEDED(static_cast<IAudioClient*>(client_)->GetService(__uuidof(ISimpleAudioVolume),(void**)&v))){v->SetMasterVolume(volume,nullptr);v->Release();}}
+#else
+ (void)volume;
+#endif
+}std::uint32_t WasapiOutput::write(const std::uint8_t* bytes,std::uint32_t frames,std::uint32_t bytesPerFrame){
 #ifdef _WIN32
  if(!ready_||!bytes)return 0; auto* c=static_cast<IAudioClient*>(client_); auto* r=static_cast<IAudioRenderClient*>(render_); UINT32 padding=0; if(FAILED(c->GetCurrentPadding(&padding)))return 0; UINT32 available=bufferFrames_-padding; UINT32 count=frames<available?frames:available; if(!count)return 0; BYTE* dst=nullptr; if(FAILED(r->GetBuffer(count,&dst)))return 0; std::memcpy(dst,bytes,count*bytesPerFrame); r->ReleaseBuffer(count,0); return count;
 #else
@@ -39,6 +50,8 @@ void WasapiOutput::stop(){
 #endif
 }
 }
+
+
 
 
 
