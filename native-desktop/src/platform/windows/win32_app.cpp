@@ -8,6 +8,9 @@
 #include <algorithm>
 #include <fstream>
 #include <sstream>
+#include <iomanip>
+#include <winhttp.h>
+#include <cstdlib>
 #include "../../audio/wav_player.h"
 #include "../../storage/database_migration.h"
 #include "windows_shell.h"
@@ -16,10 +19,12 @@ std::vector<lx::storage::PlaylistEntry> allSongs, visibleSongs; std::vector<lx::
 std::wstring toWide(const std::string& s){if(s.empty())return L"";int n=MultiByteToWideChar(CP_UTF8,0,s.data(),(int)s.size(),nullptr,0);std::wstring w(n,L' ');MultiByteToWideChar(CP_UTF8,0,s.data(),(int)s.size(),w.data(),n);return w;}
 void refreshList(){if(!listBox)return;SendMessageW(listBox,LB_RESETCONTENT,0,0);for(std::size_t i=0;i<visibleSongs.size();++i)SendMessageW(listBox,LB_ADDSTRING,0,0);if(countLabel){std::wstring t=std::to_wstring(visibleSongs.size())+L" 首歌曲";SetWindowTextW(countLabel,t.c_str());}InvalidateRect(listBox,nullptr,FALSE);}
 void setStatus(const std::string& text){if(statusLabel){auto w=toWide(text);SetWindowTextW(statusLabel,w.c_str());}}
-void loadLyrics(const std::filesystem::path& audio){
+std::wstring urlEncode(const std::wstring& input){const wchar_t* hex=L"0123456789ABCDEF";std::wstring out;for(wchar_t c:input){if((c>=L'a'&&c<=L'z')||(c>=L'A'&&c<=L'Z')||(c>=L'0'&&c<=L'9')||c==L'-'||c==L'_'||c==L'.')out+=c;else if(c==L' '){out+=L"%20";}else{out+=L'%';out+=hex[(c>>4)&15];out+=hex[c&15];}}return out;}
+std::filesystem::path lyricCachePath(const std::filesystem::path& audio){wchar_t buf[MAX_PATH]{};GetEnvironmentVariableW(L"LOCALAPPDATA",buf,MAX_PATH);auto dir=std::filesystem::path(buf)/L"LX Music Native"/L"lyrics";std::error_code ec;std::filesystem::create_directories(dir,ec);auto key=std::to_wstring(std::hash<std::wstring>{}(audio.wstring()));return dir/(key+L".lrc");}
+bool fetchOnlineLyrics(const std::filesystem::path& audio,const std::string& label){auto dash=label.find("  -  ");std::string title=dash==std::string::npos?label.substr(0,dash):label.substr(0,dash);std::string artist=dash==std::string::npos?std::string{}:label.substr(dash+5);auto clean=[](std::string s){auto p=s.find("  [");if(p!=std::string::npos)s.erase(p);return s;};title=clean(title);artist=clean(artist);std::wstring path=L"/v1/"+urlEncode(toWide(artist))+L"/"+urlEncode(toWide(title));HINTERNET session=WinHttpOpen(L"LX-Music-Native/1.0",WINHTTP_ACCESS_TYPE_DEFAULT_PROXY,nullptr,nullptr,0);if(!session)return false;HINTERNET conn=WinHttpConnect(session,L"api.lyrics.ovh",INTERNET_DEFAULT_HTTPS_PORT,0);HINTERNET req=conn?WinHttpOpenRequest(conn,L"GET",path.c_str(),nullptr,WINHTTP_NO_REFERER,WINHTTP_DEFAULT_ACCEPT_TYPES,WINHTTP_FLAG_SECURE):nullptr;std::string body;if(req&&WinHttpSendRequest(req,WINHTTP_NO_ADDITIONAL_HEADERS,0,nullptr,0,0,0)&&WinHttpReceiveResponse(req,nullptr)){DWORD avail=0;while(WinHttpQueryDataAvailable(req,&avail)&&avail){std::string part(avail,'\0');DWORD got=0;if(!WinHttpReadData(req,part.data(),avail,&got)||!got)break;part.resize(got);body+=part;}}if(req)WinHttpCloseHandle(req);if(conn)WinHttpCloseHandle(conn);WinHttpCloseHandle(session);auto key=body.find("\"lyrics\":\"");if(key==std::string::npos)return false;key+=10;std::string lyrics;for(;key<body.size();++key){if(body[key]=='"')break;if(body[key]=='\\'&&key+1<body.size()){char n=body[++key];lyrics+=n=='n'?'\n':n;}else lyrics+=body[key];}if(lyrics.empty())return false;std::ofstream out(lyricCachePath(audio),std::ios::binary);if(!out)return false;std::istringstream lines(lyrics);std::string line;int sec=0;while(std::getline(lines,line)){if(!line.empty()&&line.back()=='\r')line.pop_back();out<<"["<<std::setfill('0')<<std::setw(2)<<sec/60<<":"<<std::setw(2)<<sec%60<<".00]"<<line<<"\n";sec+=5;}return true;}void loadLyrics(const std::filesystem::path& audio,const std::string& label){
  g_lyrics.clear();
  auto path=audio; path.replace_extension(L".lrc");
- std::ifstream in(path,std::ios::binary); if(!in){g_shell.setLyrics(L"暂无歌词");return;}
+ std::ifstream in(path,std::ios::binary); if(!in){path=lyricCachePath(audio);in.open(path,std::ios::binary);} if(!in){if(fetchOnlineLyrics(audio,label)){in.open(lyricCachePath(audio),std::ios::binary);}} if(!in){g_shell.setLyrics(L"暂无歌词");return;}
  std::string raw((std::istreambuf_iterator<char>(in)),std::istreambuf_iterator<char>());
  if(raw.size()>=3&&(unsigned char)raw[0]==0xEF&&(unsigned char)raw[1]==0xBB&&(unsigned char)raw[2]==0xBF)raw.erase(0,3);
  double offset=0.0; std::istringstream lines(raw); std::string line;
@@ -31,7 +36,7 @@ void loadLyrics(const std::filesystem::path& audio){
  }
  std::sort(g_lyrics.begin(),g_lyrics.end(),[](const auto& a,const auto& b){return a.first<b.first;});
  g_shell.setLyrics(g_lyrics.empty()?L"暂无歌词":g_lyrics.front().second);
-}bool startEntry(std::size_t index){if(!g_player||index>=visibleSongs.size())return false;std::string error;if(!g_player->start(visibleSongs[index].filePath,&error)){setStatus(error.empty()?"当前格式暂不支持":error);return false;}g_current=index;loadLyrics(visibleSongs[index].filePath);setStatus("正在播放: "+visibleSongs[index].label);return true;}
+}bool startEntry(std::size_t index){if(!g_player||index>=visibleSongs.size())return false;std::string error;if(!g_player->start(visibleSongs[index].filePath,&error)){setStatus(error.empty()?"当前格式暂不支持":error);return false;}g_current=index;loadLyrics(visibleSongs[index].filePath,visibleSongs[index].label);setStatus("正在播放: "+visibleSongs[index].label);return true;}
 void applySearch(){wchar_t text[256]{};GetWindowTextW(searchBox,text,256);std::wstring q(text);std::transform(q.begin(),q.end(),q.begin(),::towlower);visibleSongs.clear();for(const auto& entry:allSongs){auto w=toWide(entry.label);auto lower=w;std::transform(lower.begin(),lower.end(),lower.begin(),::towlower);if(q.empty()||lower.find(q)!=std::wstring::npos)visibleSongs.push_back(entry);}refreshList();}
 void selectPlaylist(int index){if(index<0||index>=(int)playlists.size()||g_dbPath.empty())return;allSongs=lx::storage::DatabaseMigration::loadPlaylistEntries(g_dbPath,playlists[(std::size_t)index].id);visibleSongs=allSongs;g_current=0;applySearch();setStatus("已切换歌单: "+playlists[(std::size_t)index].name);}
 void drawText(HDC dc,int x,int y,const wchar_t* text,COLORREF color){SetTextColor(dc,color);SetBkMode(dc,TRANSPARENT);TextOutW(dc,x,y,text,(int)wcslen(text));}
