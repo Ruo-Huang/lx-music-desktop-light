@@ -34,7 +34,7 @@ if(WIN32)
     native-desktop/src/app/main.cpp
     native-desktop/src/platform/windows/win32_app.cpp
   )
-  target_link_libraries(lx-music PRIVATE lx_core user32 gdi32 shell32 ole32 shlwapi)
+  target_link_libraries(lx-music PRIVATE lx_core user32 gdi32 shell32 ole32 shlwapi comctl32)
   target_compile_definitions(lx-music PRIVATE LX_PLATFORM_WINDOWS=1)
 else()
   add_executable(lx-music native-desktop/src/app/main.cpp)
@@ -59,6 +59,7 @@ endif()
 
 include(GNUInstallDirs)
 install(TARGETS lx-music RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
+
 
 
 
