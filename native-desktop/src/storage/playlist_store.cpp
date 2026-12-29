@@ -108,6 +108,9 @@ PlaylistStore::PlaylistStore(const fs::path& library, bool seed) {
   db_.execute("CREATE INDEX IF NOT EXISTS lx_path ON lx_tracks(list_id,file_path COLLATE NOCASE)");
   db_.execute("CREATE TABLE IF NOT EXISTS lx_selection("
               "slot INTEGER PRIMARY KEY, list_id INTEGER REFERENCES lx_lists(id) ON DELETE CASCADE)");
+  db_.execute("CREATE TABLE IF NOT EXISTS lx_downloads("
+              "id INTEGER PRIMARY KEY AUTOINCREMENT,title TEXT,artist TEXT,album TEXT,duration TEXT,"
+              "file_path TEXT NOT NULL UNIQUE)");
   db_.execute("CREATE TABLE IF NOT EXISTS lx_options(key TEXT PRIMARY KEY, value TEXT NOT NULL)");
   // Older native libraries have neither a source column nor the raw LX backup fields.
   if (scalar(db_, "SELECT 1 FROM pragma_table_info('lx_lists') WHERE name='backup'").empty())
@@ -138,6 +141,19 @@ std::vector<Track> PlaylistStore::tracks(const std::string& list) {
     result.push_back({r[0], r[1], r[2], r[3], r[4], r[5], r[6], r[7]});
   });
   return result;
+}
+void PlaylistStore::recordDownload(const Track& song,const std::filesystem::path& file) {
+  db_.execute("INSERT OR REPLACE INTO lx_downloads(title,artist,album,duration,file_path) VALUES(?,?,?,?,?)",
+              {song.title,song.artist,song.album,song.duration,utf8Path(file)});
+}
+std::vector<Track> PlaylistStore::downloads() {
+  std::vector<Track> history;
+  db_.execute("SELECT id,title,artist,album,duration,file_path FROM lx_downloads ORDER BY id DESC",{},
+    [&](const auto& r){history.push_back({"dl:"+r[0],r[1],r[2],r[3],r[4],r[5],"","local"});});
+  return history;
+}
+void PlaylistStore::forgetDownload(const std::string& id) {
+  if (id.starts_with("dl:")) db_.execute("DELETE FROM lx_downloads WHERE id=?",{id.substr(3)});
 }
 std::string PlaylistStore::active() {
   return scalar(db_, "SELECT coalesce((SELECT list_id FROM lx_selection WHERE slot=1),"

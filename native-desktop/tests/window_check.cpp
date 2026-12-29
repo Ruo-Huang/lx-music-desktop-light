@@ -1,0 +1,180 @@
+// Explicit desktop smoke test. Exercise the production controls without a tray icon,
+// global keys, the user's library, network access or synthetic OS input.
+#include "../src/platform/windows/win32_app.cpp"
+#include <iostream>
+
+static void require(bool ok,const char* detail) {
+  if (!ok) throw std::runtime_error(detail);
+}
+static void snapshot(const wchar_t* name) {
+  RedrawWindow(mainWindow,nullptr,nullptr,RDW_INVALIDATE|RDW_UPDATENOW|RDW_ALLCHILDREN);
+  RECT r{};GetClientRect(mainWindow,&r);
+  HDC dc=GetDC(mainWindow),buffer=CreateCompatibleDC(dc);
+  HBITMAP bitmap=CreateCompatibleBitmap(dc,r.right,r.bottom);
+  auto old=SelectObject(buffer,bitmap);
+  require(PrintWindow(mainWindow,buffer,PW_CLIENTONLY|PW_RENDERFULLCONTENT),"print test window");
+  SelectObject(buffer,old);
+  CLSID png{0x557cf406,0x1a04,0x11d3,{0x9a,0x73,0,0,0xf8,0x1e,0xf3,0x2e}};
+  {
+    Gdiplus::Bitmap img(bitmap,nullptr);
+    require(img.Save(name,&png,nullptr)==Gdiplus::Ok,"save snapshot");
+  }
+  DeleteObject(bitmap);
+  DeleteDC(buffer);
+  ReleaseDC(mainWindow,dc);
+}
+static void verifyPlayback() {
+  auto dir=fs::current_path();
+  auto path=dir/"window-sample.wav";
+  {
+    std::ofstream wav(path,std::ios::binary);
+    auto number=[&](unsigned v,int size){ for (int i=0;i<size;++i) wav.put(static_cast<char>(v>>(8*i))); };
+    unsigned bytes=44100*4*6;
+    wav<<"RIFF";number(bytes+36,4);wav<<"WAVEfmt ";number(16,4);number(1,2);number(2,2);
+    number(44100,4);number(44100*4,4);number(4,2);number(16,2);
+    wav<<"data";number(bytes,4);wav<<std::string(bytes,'\0');
+  }
+  // A generated color swatch tests local cover selection and native bitmap decoding.
+  {
+    CLSID png{0x557cf406,0x1a04,0x11d3,{0x9a,0x73,0,0,0xf8,0x1e,0xf3,0x2e}};
+    Gdiplus::Bitmap art(80,80);
+    {
+      Gdiplus::Graphics g(&art);
+      g.Clear(Gdiplus::Color(39,131,125));
+      Gdiplus::SolidBrush sun(Gdiplus::Color(253,208,126));
+      g.FillEllipse(&sun,18,12,44,44);
+      Gdiplus::SolidBrush waves(Gdiplus::Color(92,190,169));
+      g.FillEllipse(&waves,-8,44,110,74);
+    }
+    require(art.Save(L"window-sample.png",&png,nullptr)==Gdiplus::Ok,"write cover");
+  }
+  std::ofstream(dir/"window-sample.lrc")<<"[offset:100]\n[00:00.10][00:02.10]本地歌词同步测试\n";
+  auto song=songs.front();
+  song.filePath=lx::storage::utf8Path(path);
+  netCover=false;netLyrics=false;
+  playDisplayed(song);
+  require(current.has_value(),"local silence playback");
+  for (int i=0;i<80 && (!cover || g_lyrics.empty() || !player.positionFrames());++i) {
+    Sleep(40);tick();
+  }
+  require(g_lyrics.size()==2 && g_lyrics.front().first==0 && textOf(controls[Status])==L"本地歌词同步测试","local LRC");
+  require(bool(cover),"local cover");
+  require(player.positionFrames()>0 && clockLabel.find(L"00:06")!=std::wstring::npos,"WASAPI and clock");
+  command(Play,BN_CLICKED);
+  require(player.paused(),"pause");
+  snapshot(L"playing.png");
+  openFlyout(Mode);
+  snapshot(L"preview.png");
+  hideFlyout();
+  resetPlayer();
+}
+int main(int argc,char** argv) try {
+  SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+  CoInitializeEx(nullptr,COINIT_APARTMENTTHREADED);
+  Gdiplus::GdiplusStartupInput input;
+  ULONG_PTR token{};
+  require(Gdiplus::GdiplusStartup(&token,&input,nullptr)==Gdiplus::Ok,"GDI+");
+  if (argc>1 && std::string(argv[1])=="--cover") {
+    Track sample{"","Symphony No. 5","Beethoven","","","",""};
+    auto result=loadCover(sample,true,{});
+    require(bool(result),"artwork lookup");
+    std::cout<<"Remote album cover decoded"<<std::endl;
+    result.reset();
+    Gdiplus::GdiplusShutdown(token);
+    CoUninitialize();
+    return 0;
+  }
+  INITCOMMONCONTROLSEX common{sizeof(common),ICC_BAR_CLASSES|ICC_STANDARD_CLASSES|ICC_LISTVIEW_CLASSES};
+  InitCommonControlsEx(&common);
+  library=std::make_unique<lx::storage::PlaylistStore>(":memory:");
+  for (const char* name:{"纯音乐","傍晚散步","咖啡馆里的午后","旅途随听","晴天播放列表"}) library->create(name);
+  library->setOption("network.cover","0");
+  library->setOption("network.lyrics","0");
+  darkBrush=CreateSolidBrush(background);
+  sideBrush=CreateSolidBrush(sidebar);
+  footerBrush=CreateSolidBrush(footer);
+  panelBrush=CreateSolidBrush(panel);
+  WNDCLASSW wc{};
+  wc.hInstance=GetModuleHandleW(nullptr);
+  wc.lpfnWndProc=windowProc;
+  wc.lpszClassName=L"LXWindowTest";
+  wc.hbrBackground=darkBrush;
+  RegisterClassW(&wc);
+  mainWindow=CreateWindowExW(WS_EX_TOOLWINDOW,wc.lpszClassName,L"LX Native UI Check",WS_POPUP|WS_CLIPCHILDREN,
+      -4000,-3000,1100,676,nullptr,nullptr,wc.hInstance,nullptr);
+  require(mainWindow!=nullptr,"create window");
+  createControls();
+  ShowWindow(mainWindow,SW_SHOWNOACTIVATE);
+  require(!netCover && !netLyrics,"settings restore");
+  for (int i=0;i<18;++i) {
+    const char* names[]={"晴空下的风","海边散步","远方来的信","北岸微光","一段很长很长的歌曲标题，用来检查省略显示","The Sunday Train"};
+    const char* artists[]={"林间小队","Riverside","山野","夏天乐团","山野与林间小队","Yun"};
+    const char* albums[]={"风吹过山丘","海岸线","北方手记","湖边","夏日来信","Window Seat"};
+    songs.push_back({std::to_string(i),names[i%6],artists[i%6],albums[i%6],"03:45","","",i%2?"wy":"local"});
+  }
+  current=songs[1];
+  filter(current->id);
+  status(L"沿着海岸，一路向北");
+  updateClock(L"01:24 / 03:45");
+  SetWindowTextW(controls[Play],L"暂停");
+  SendMessageW(controls[Seek],TBM_SETPOS,TRUE,370);
+  snapshot(L"library.png");
+  SendMessageW(controls[Mode],WM_MOUSEMOVE,0,0);
+  require(fly==Mode && IsWindowVisible(controls[ModeStop]),"open modes");
+  snapshot(L"modes.png");
+  wchar_t caption[128]{};
+  TOOLINFOW tip{};
+  tip.cbSize=TTTOOLINFOW_V2_SIZE;
+  tip.hwnd=mainWindow;
+  tip.uId=reinterpret_cast<UINT_PTR>(controls[ModeRandom]);
+  tip.uFlags=TTF_IDISHWND;
+  tip.lpszText=caption;
+  SendMessageW(tips,TTM_GETTEXTW,128,reinterpret_cast<LPARAM>(&tip));
+  std::cout<<"Registered tooltips: "<<SendMessageW(tips,TTM_GETTOOLCOUNT,0,0)<<", mode: "<<utf8(caption)<<std::endl;
+  require(std::wstring(caption)==L"列表随机","Chinese mode tooltip");
+  for (int i=ModeLoop;i<=ModeStop;++i) {
+    openFlyout(Mode);
+    SendMessageW(controls[i],BM_CLICK,0,0);
+    require(int(library->playMode())==i-ModeLoop && fly==ControlCount,"switch mode");
+  }
+  SendMessageW(controls[Speaker],WM_MOUSEMOVE,0,0);
+  require(fly==Speaker && IsWindowVisible(controls[Volume]),"show volume");
+  SendMessageW(controls[Volume],WM_LBUTTONDOWN,MK_LBUTTON,MAKELPARAM(60,12));
+  SendMessageW(controls[Volume],WM_LBUTTONUP,0,MAKELPARAM(60,12));
+  require(volume()>0.3f && volume()<0.5f,"set volume");
+  snapshot(L"volume.png");
+  command(SettingsTab,BN_CLICKED);
+  require(page==Page::Settings && fly==ControlCount && !IsWindowVisible(controls[Songs]),"settings");
+  resetPlayer();
+  command(CoverSetting,BN_CLICKED);
+  require(netCover && !netLyrics,"network switches");
+  snapshot(L"settings.png");
+  library->recordDownload(songs[1],fs::current_path()/"window-sample.wav");
+  command(DownloadsTab,BN_CLICKED);
+  require(page==Page::Downloads && !onlineView,"downloads");
+  require(displayed().size()==1 && displayed().front().source=="local","download history");
+  SendMessageW(controls[Songs],LB_SETCURSEL,0,0);
+  command(Remove,BN_CLICKED);
+  require(downloaded.empty() && library->downloads().empty(),"remove record");
+  command(Discover,BN_CLICKED);
+  require(onlineView && browse==Browse::Tracks,"online");
+  snapshot(L"online.png");
+  command(PlaylistTab,BN_CLICKED);
+  require(browsingLists() && !IsWindowVisible(controls[Download]),"playlist search");
+  command(LibraryTab,BN_CLICKED);
+  require(page==Page::Library && visible.size()==18,"restore list");
+  SetWindowPos(mainWindow,nullptr,-4000,-3000,680,456,SWP_NOACTIVATE|SWP_NOZORDER);
+  snapshot(L"small.png");
+  SetWindowPos(mainWindow,nullptr,-4000,-3000,1100,676,SWP_NOACTIVATE|SWP_NOZORDER);
+  verifyPlayback();
+  jobs.shutdown();
+  DestroyWindow(mainWindow);
+  library.reset();
+  Gdiplus::GdiplusShutdown(token);
+  CoUninitialize();
+  std::cout<<"Win32 window checks passed\n";
+  return 0;
+} catch (const std::exception& e) {
+  std::cerr<<e.what()<<std::endl;
+  return 1;
+}

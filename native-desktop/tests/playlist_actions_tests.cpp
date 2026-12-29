@@ -86,6 +86,10 @@ static void storageCases(const fs::path& dir) {
     PlaylistStore store(path);
     check(store.playMode()==PlayMode::ListLoop,"default mode");
     store.setPlayMode(PlayMode::SingleLoop);
+    store.recordDownload(Track{"","test","artist","album","03:21","",""} , input);
+    store.recordDownload(Track{"","download","artist","album","03:21","",""} , input);
+    store.setOption("network.cover","0");
+    store.setOption("network.lyrics","1");
     id=store.importFile(input);
     store.sort(id,SortField::Duration,SortDirection::Ascending);
     store.rename(id,"新歌单");
@@ -119,6 +123,11 @@ static void storageCases(const fs::path& dir) {
   {
     PlaylistStore store(path);
     check(store.playMode()==PlayMode::SingleLoop,"restore mode");
+    auto downloads=store.downloads();
+    check(downloads.size()==1 && downloads[0].title=="download" && downloads[0].source=="local","download history");
+    store.forgetDownload(downloads.front().id);
+    check(store.downloads().empty() && fs::exists(input),"removing history preserves file");
+    check(store.option("network.cover")=="0" && store.option("network.lyrics")=="1","independent network settings");
     auto sorted=store.tracks(id);
     check(sorted[0].songId=="local_2" && sorted[2].songId=="wy_11","persist sort");
     check(duplicateGroups(sorted)==std::vector<Indices>{{0,2}},"same name different artists");

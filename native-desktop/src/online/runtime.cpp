@@ -279,7 +279,7 @@ std::vector<core::Track> search(const std::string& source,const std::string& que
   sql.execute("SELECT json_extract(value,'$.id'),json_extract(value,'$.name'),json_extract(value,'$.singer'),"
               "json_extract(value,'$.meta.albumName'),json_extract(value,'$.interval'),value FROM json_each(?)",
               {json},[&](const auto& r){
-    results.push_back({"search:"+r[0],r[1],r[2],r[3],r[4],"",r[0],source,r[5]});
+    results.push_back({"search:"+r[0],r[1],r[2],r[3],r[4],"",r[0],source=="wy-list"?"wy":source,r[5]});
   });
   return results;
 }

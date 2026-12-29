@@ -21,6 +21,9 @@ class PlaylistStore {
   explicit PlaylistStore(const std::filesystem::path& library, bool seed = true);
   std::vector<Playlist> lists();
   std::vector<Track> tracks(const std::string& list);
+  void recordDownload(const Track& song,const std::filesystem::path& file);
+  std::vector<Track> downloads();
+  void forgetDownload(const std::string& id);
   std::string active();
   void select(const std::string& id);
   std::string create(const std::string& name);

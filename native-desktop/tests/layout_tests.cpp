@@ -8,8 +8,17 @@ int main() {
   for (int width : {Layout::minWidth, 700, 800, 944, 1024, 1120, 1440, 1920}) {
     for (int height : {Layout::minHeight, 480, 640, 720, 900, 1080}) {
       for (int dpi : {96,120,144,168,192}) {
-        for (bool online:{false,true}) {
-        Layout l(width,height,online);
+        for (auto page:{Page::Library,Page::Online,Page::Downloads,Page::Settings})
+        for (auto browse:{Browse::Tracks,Browse::Playlists,Browse::Detail}) {
+        if (page!=Page::Online && browse!=Browse::Tracks) continue;
+        Layout l(width,height,page,browse);
+        for (auto id:{Mode,Speaker}) {
+          auto fly=l.flyout(id);
+          if (fly.x<Layout::rail || fly.right()>width || fly.y<0 || fly.bottom()>l.box[id].y)
+            throw std::runtime_error("flyout outside bounds");
+        }
+        l.box[Flyout]=l.art;
+        l.box[Volume]=l.clock;
         auto px=[&](int value){return (value*dpi+48)/96;};
         for (int i=0;i<ControlCount;++i) {
           const Box& a=l.box[i];

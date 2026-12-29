@@ -83,10 +83,11 @@ if(WIN32)
   add_executable(lx-music WIN32
     native-desktop/src/app/main.cpp
     native-desktop/src/platform/windows/win32_app.cpp
+    native-desktop/src/platform/windows/now_playing.cpp
     native-desktop/src/platform/windows/playlist_dialogs.cpp
     native-desktop/src/platform/windows/dialogs.rc
   )
-  target_link_libraries(lx-music PRIVATE lx_core user32 gdi32 shell32 ole32 shlwapi comctl32)
+  target_link_libraries(lx-music PRIVATE lx_core user32 gdi32 shell32 ole32 shlwapi comctl32 gdiplus)
   target_compile_definitions(lx-music PRIVATE LX_PLATFORM_WINDOWS=1 _WIN32_WINNT=0x0A00)
 else()
   add_executable(lx-music native-desktop/src/app/main.cpp)
@@ -126,6 +127,12 @@ if(LX_ENABLE_TESTS)
     add_executable(lx-online-tests native-desktop/tests/online_tests.cpp)
     target_link_libraries(lx-online-tests PRIVATE lx_core)
     add_test(NAME lx-online-tests COMMAND lx-online-tests)
+    # Opt-in Win32 interaction and rendering check with an isolated in-memory library.
+    add_executable(lx-window-check EXCLUDE_FROM_ALL native-desktop/tests/window_check.cpp
+      native-desktop/src/platform/windows/now_playing.cpp
+      native-desktop/src/platform/windows/playlist_dialogs.cpp)
+    target_compile_definitions(lx-window-check PRIVATE LX_PLATFORM_WINDOWS=1 _WIN32_WINNT=0x0A00)
+    target_link_libraries(lx-window-check PRIVATE lx_core user32 gdi32 shell32 ole32 shlwapi comctl32 gdiplus mfplat mfreadwrite)
     # Explicit network diagnostic. Never run third-party scripts in CTest/CI.
     add_executable(lx-source-probe EXCLUDE_FROM_ALL native-desktop/tests/source_probe.cpp)
     target_link_libraries(lx-source-probe PRIVATE lx_core mfplat mfreadwrite)
@@ -134,8 +141,6 @@ endif()
 
 include(GNUInstallDirs)
 install(TARGETS lx-music RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
-
-
 
 
 

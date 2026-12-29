@@ -1,6 +1,6 @@
 // Metadata only. A separate, explicitly selected LX source handles musicUrl.
 (() => {
-  const source=__source, q=encodeURIComponent(__query.trim()), page=Math.max(1,+__page), limit=30
+  const source=__source==='wy-list' ? 'wy' : __source, q=encodeURIComponent(__query.trim()), page=Math.max(1,+__page), limit=30
   if (!q || q.length>1500 || page>999) throw Error('请输入较短的搜索词')
   const get=(url,headers='',body='')=>{
     const r=__http(url,body ? 'POST' : 'GET',headers,body,8000)
@@ -21,12 +21,35 @@
     if (/^\d+:\d\d(:\d\d)?$/.test(s)) return s
     return +s>0 ? pad(Math.floor(s/60))+':'+pad(Math.floor(s)%60) : null
   }
+  const wyHeaders='Referer: https://music.163.com/'
+  if (source==='wy-lists') {
+    const result=get('https://music.163.com/api/search/get/web?s='+q+'&type=1000&limit='+limit+'&offset='+(page-1)*limit,wyHeaders).result
+    if (!result) throw Error('暂时无法获取公开歌单')
+    return JSON.stringify((result.playlists??[]).filter(x=>x.id && x.name).slice(0,limit).map(x=>({
+      id:'list_'+x.id,source,name:plain(x.name),singer:plain(x.creator?.nickname),
+      interval:String(x.trackCount??0)+' 首',meta:{songId:x.id,albumName:'网易云音乐'}
+    })))
+  }
   let items, read
   switch(source) {
     case 'wy': {
-      const data=get('https://music.163.com/api/search/get/web?s='+q+'&type=1&limit='+limit+'&offset='+(page-1)*limit,
-        'Referer: https://music.163.com/')
-      items=data.result?.songs ?? (data.result?.songCount===0 ? [] : null)
+      if (__source==='wy-list') {
+        if (!/^\d+$/.test(q)) throw Error('无效歌单编号')
+        const list=get('https://music.163.com/api/v6/playlist/detail?n=500&id='+q,wyHeaders).playlist
+        if (!list) throw Error('暂时无法打开该歌单')
+        const start=(page-1)*limit
+        const ids=list.trackIds?.slice(start,start+limit).map(x=>x.id)??[]
+        items=list.tracks?.slice(start,start+limit)??[]
+        if (items.length<ids.length) {
+          const detail=get('https://music.163.com/api/song/detail/?ids='+encodeURIComponent(JSON.stringify(ids)),wyHeaders)
+          if (!Array.isArray(detail.songs)) throw Error('暂时无法读取歌单曲目')
+          const byId=new Map(detail.songs.map(x=>[String(x.id),x]))
+          items=ids.map(id=>byId.get(String(id)))
+        }
+      } else {
+        const data=get('https://music.163.com/api/search/get/web?s='+q+'&type=1&limit='+limit+'&offset='+(page-1)*limit,wyHeaders)
+        items=data.result?.songs ?? (data.result?.songCount===0 ? [] : null)
+      }
       read=x=>[x.id,x.name,x.artists??x.ar,(x.album??x.al)?.name,(x.duration??x.dt)/1000,
         {albumId:(x.album??x.al)?.id,picUrl:(x.album??x.al)?.picUrl}]
       break

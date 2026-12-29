@@ -209,6 +209,23 @@ int main(int argc,char** argv) try {
     verifyStream(std::stoi(argv[2]));
     return 0;
   }
+  if (argc>1 && std::string(argv[1])=="--lists") {
+    auto fetch=[](const Request& req){return request(req);};
+    auto lists=search("wy-lists","钢琴",1,fetch);
+    check(!lists.empty(),"playlist search empty");
+    std::cout<<"public playlists: "<<lists.size()<<std::endl;
+    const auto* longest=&lists.front();
+    for (auto& item:lists)
+      if (std::stoi(item.duration)>std::stoi(longest->duration)) longest=&item;
+    auto id=longest->songId.substr(5);
+    std::cout<<"list track count: "<<std::stoi(longest->duration)<<std::endl;
+    for (auto p:{1,2}) {
+      auto tracks=search("wy-list",id,p,fetch);
+      std::cout<<"page "<<p<<" metadata rows: "<<tracks.size()<<std::endl;
+      if (p==1 || std::stoi(longest->duration)>30) check(!tracks.empty() && tracks.front().source=="wy","empty playlist or wrong type");
+    }
+    return 0;
+  }
   if (argc>1 && std::string(argv[1])=="--catalog") {
     int valid=0;
     lx::storage::PlaylistStore library(":memory:");
@@ -286,6 +303,18 @@ int main(int argc,char** argv) try {
         !lx::core::durationMismatch("04:01",0),"detect unexpected streams");
   verifySession();
   verifySupersededSearch();
+  auto lists=search("wy-lists","sample",1,[](const Request& r) {
+    check(r.url.find("type=1000")!=std::string::npos,"playlist URL");
+    return Response{200,R"({"result":{"playlists":[{"id":42,"name":"list","creator":{"nickname":"作者"},"trackCount":2}]}})",{}};
+  });
+  check(lists.size()==1 && lists.front().songId=="list_42" && lists.front().artist=="作者","public list mapping");
+  auto detail=search("wy-list","42",1,[](const Request& r) {
+    if (r.url.find("/playlist/detail")!=std::string::npos)
+      return Response{200,R"({"playlist":{"trackIds":[{"id":2},{"id":1}],"tracks":[]}})",{}};
+    return Response{200,R"({"songs":[{"id":1,"name":"A"},{"id":2,"name":"B","dt":120000}]})",{}};
+  });
+  check(detail.size()==2 && detail.front().source=="wy" && detail.front().title=="B" &&
+        detail.front().songId=="wy_2" && detail.front().duration=="02:00","song metadata and playlist order");
   auto combined=searchPage("all","测试",1,[](const Request& r) {
     if (r.url.find("163.com")!=std::string::npos)
       return Response{200,R"({"result":{"songs":[{"id":1,"name":"A"},{"id":2,"name":"B"}]}})",{}};

@@ -9,7 +9,7 @@ namespace lx::platform {
 // Only the UI thread owns the job list and applies results. Superseded results are discarded.
 class UiJobs {
  public:
-  enum class Kind { Search, Playback, Download, Import };
+  enum class Kind { Search, Playback, Download, Import, Cover, Lyrics };
   using Result=std::function<void()>;
   using Work=std::function<Result(std::stop_token)>;
   using Failed=std::function<void(const std::string&)>;
@@ -21,7 +21,7 @@ class UiJobs {
     for (auto& job:jobs_) if (job.kind==kind) job.stop.request_stop();
   }
   void start(Kind kind,Work work,Failed failed) {
-    if (jobs_.size()>=8) throw std::runtime_error("请等待上一批任务完成");
+    if (jobs_.size()>=((kind==Kind::Cover || kind==Kind::Lyrics) ? 6u : 10u)) throw std::runtime_error("请等待上一批任务完成");
     cancel(kind);
     std::stop_source source;
     auto task=std::async(std::launch::async,std::move(work),source.get_token());
