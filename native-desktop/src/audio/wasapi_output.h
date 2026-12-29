@@ -4,6 +4,8 @@ namespace lx::audio { class WasapiOutput { public: WasapiOutput()=default; ~Wasa
 #ifdef _WIN32
  void* client_{nullptr};void* render_{nullptr};std::uint32_t bufferFrames_{0};
 #endif
+ public:
+  std::uint32_t queuedFrames() const;
 }; }
 
 

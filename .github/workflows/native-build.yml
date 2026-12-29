@@ -3,18 +3,30 @@ on: [push, pull_request, workflow_dispatch]
 jobs:
   windows:
     name: Windows 11 native Release
-    runs-on: windows-2022
+    runs-on: windows-2025
     steps:
       - uses: actions/checkout@v4
-      - uses: lukka/get-cmake@latest
-      - run: cmake --preset windows-msvc
-      - run: cmake --build --preset windows-msvc-release --parallel
-      - run: ctest --test-dir build/windows-msvc -C Release --output-on-failure
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          update: true
+          install: >-
+            mingw-w64-ucrt-x86_64-gcc
+            mingw-w64-ucrt-x86_64-cmake
+            mingw-w64-ucrt-x86_64-ninja
+            mingw-w64-ucrt-x86_64-zlib
+      - name: Build and test native player with LXMC support
+        shell: msys2 {0}
+        run: |
+          set -eu
+          cmake -S . -B build/native -G Ninja -DCMAKE_BUILD_TYPE=Release -DLX_ENABLE_TESTS=ON -DCMAKE_REQUIRE_FIND_PACKAGE_ZLIB=ON -DZLIB_USE_STATIC_LIBS=ON
+          cmake --build build/native --parallel
+          ctest --test-dir build/native --no-tests=error --output-on-failure
       - name: Generate checksums
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force artifacts | Out-Null
-          Copy-Item build/windows-msvc/lx-music-native-win64.exe artifacts/lx-music-native-win64.exe
+          Copy-Item build/native/lx-music-native-win64.exe artifacts/lx-music-native-win64.exe
           (Get-FileHash artifacts/lx-music-native-win64.exe -Algorithm SHA256).Hash | Set-Content artifacts/SHA256SUM.txt
       - name: Upload verified Windows artifact
         uses: actions/upload-artifact@v4

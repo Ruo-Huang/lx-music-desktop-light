@@ -5,9 +5,13 @@ set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 option(LX_ENABLE_TESTS "Build tests" ON)
+if(MSVC)
+  add_compile_options($<$<COMPILE_LANGUAGE:CXX>:/utf-8>)
+endif()
 
 add_library(lx_core
   native-desktop/src/core/player_state.cpp
+  native-desktop/src/core/playlist.cpp
   native-desktop/src/storage/settings.cpp
   native-desktop/src/audio/audio_engine.cpp
   native-desktop/src/audio/wasapi_output.cpp
@@ -16,11 +20,24 @@ add_library(lx_core
   native-desktop/src/audio/media_decoder.cpp
   native-desktop/src/platform/windows/windows_shell.cpp
   native-desktop/src/storage/sqlite_compat.cpp
+  native-desktop/src/storage/playlist_store.cpp
+  native-desktop/src/storage/playlist_export.cpp
   native-desktop/src/storage/database_locator.cpp
   native-desktop/src/storage/database_migration.cpp
 )
 target_include_directories(lx_core PUBLIC native-desktop/src)
 target_compile_definitions(lx_core PUBLIC UNICODE _UNICODE NOMINMAX WIN32_LEAN_AND_MEAN)
+if(MINGW AND NOT DEFINED ZLIB_ROOT)
+  get_filename_component(_mingw_bin "${CMAKE_CXX_COMPILER}" DIRECTORY)
+  get_filename_component(ZLIB_ROOT "${_mingw_bin}" DIRECTORY)
+endif()
+find_package(ZLIB QUIET)
+if(ZLIB_FOUND)
+  target_link_libraries(lx_core PUBLIC ZLIB::ZLIB)
+  target_compile_definitions(lx_core PUBLIC LX_WITH_ZLIB)
+else()
+  message(WARNING "zlib not found. Compressed LXMC import will be disabled.")
+endif()
 if(UNIX AND NOT APPLE)
   target_link_libraries(lx_core PRIVATE dl)
 endif()
@@ -31,22 +48,27 @@ else()
 endif()
 
 if(WIN32)
+  target_sources(lx_core PRIVATE native-desktop/src/platform/windows/file_tags.cpp)
+  target_link_libraries(lx_core PRIVATE propsys shell32 ole32 uuid)
+  enable_language(RC)
   add_executable(lx-music WIN32
     native-desktop/src/app/main.cpp
     native-desktop/src/platform/windows/win32_app.cpp
+    native-desktop/src/platform/windows/playlist_dialogs.cpp
+    native-desktop/src/platform/windows/dialogs.rc
   )
   target_link_libraries(lx-music PRIVATE lx_core user32 gdi32 shell32 ole32 shlwapi comctl32)
-  target_compile_definitions(lx-music PRIVATE LX_PLATFORM_WINDOWS=1)
+  target_compile_definitions(lx-music PRIVATE LX_PLATFORM_WINDOWS=1 _WIN32_WINNT=0x0A00)
 else()
   add_executable(lx-music native-desktop/src/app/main.cpp)
   target_compile_definitions(lx-music PRIVATE LX_PLATFORM_HEADLESS=1)
 endif()
 target_link_libraries(lx-music PRIVATE lx_core)
 if(WIN32)
-  target_link_libraries(lx-music PRIVATE mfplat mfreadwrite mfuuid winhttp)
+  target_link_libraries(lx-music PRIVATE mfplat mfreadwrite mfuuid winhttp uuid)
 endif()
 if(MINGW)
-  target_link_options(lx-music PRIVATE -static-libgcc -static-libstdc++)
+  target_link_options(lx-music PRIVATE -static -static-libgcc -static-libstdc++)
   set_target_properties(lx-music PROPERTIES OUTPUT_NAME "lx-music-native-win64")
 endif()
 
@@ -56,7 +78,21 @@ if(LX_ENABLE_TESTS)
     native-desktop/tests/core_tests.cpp
   )
   target_link_libraries(lx-core-tests PRIVATE lx_core)
+  if(MSVC)
+    target_compile_options(lx-core-tests PRIVATE /UNDEBUG)
+  else()
+    target_compile_options(lx-core-tests PRIVATE -UNDEBUG)
+  endif()
   add_test(NAME lx-core-tests COMMAND lx-core-tests)
+  add_executable(lx-playlist-tests native-desktop/tests/playlist_tests.cpp)
+  target_link_libraries(lx-playlist-tests PRIVATE lx_core)
+  add_test(NAME lx-playlist-tests COMMAND lx-playlist-tests)
+  add_executable(lx-playlist-actions-tests native-desktop/tests/playlist_actions_tests.cpp)
+  target_link_libraries(lx-playlist-actions-tests PRIVATE lx_core)
+  add_test(NAME lx-playlist-actions-tests COMMAND lx-playlist-actions-tests)
+  add_executable(lx-layout-tests native-desktop/tests/layout_tests.cpp)
+  target_include_directories(lx-layout-tests PRIVATE native-desktop/src)
+  add_test(NAME lx-layout-tests COMMAND lx-layout-tests)
 endif()
 
 include(GNUInstallDirs)

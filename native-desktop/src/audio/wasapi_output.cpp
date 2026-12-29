@@ -14,7 +14,7 @@ bool WasapiOutput::initialize(std::uint32_t sampleRate,std::uint16_t channels,st
   (void)sampleRate; (void)channels; (void)bitsPerSample;
 #endif
 #ifdef _WIN32
- HRESULT initHr=CoInitializeEx(nullptr,COINIT_MULTITHREADED); if(FAILED(initHr)){errorCode_=static_cast<std::uint32_t>(initHr); return false;}
+ // The owning UI thread initializes COM once for the lifetime of the player and file dialogs.
  IMMDeviceEnumerator* e=nullptr; HRESULT hr=CoCreateInstance(__uuidof(MMDeviceEnumerator),nullptr,CLSCTX_ALL,__uuidof(IMMDeviceEnumerator),(void**)&e); if(FAILED(hr)){errorCode_=static_cast<std::uint32_t>(hr); return false;}
  IMMDevice* d=nullptr; hr=e->GetDefaultAudioEndpoint(eRender,eConsole,&d); e->Release(); if(FAILED(hr)) return false;
  IAudioClient* c=nullptr; hr=d->Activate(__uuidof(IAudioClient),CLSCTX_ALL,nullptr,(void**)&c); d->Release(); if(FAILED(hr)) return false;
@@ -42,9 +42,16 @@ void WasapiOutput::setVolume(float volume){
  (void)bytes;(void)frames;(void)bytesPerFrame;return 0;
 #endif
 }
+std::uint32_t WasapiOutput::queuedFrames() const {
+#ifdef _WIN32
+  UINT32 frames=0;
+  if (client_ && SUCCEEDED(static_cast<IAudioClient*>(client_)->GetCurrentPadding(&frames))) return frames;
+#endif
+  return 0;
+}
 void WasapiOutput::stop(){
 #ifdef _WIN32
- if(client_)static_cast<IAudioClient*>(client_)->Stop(); if(render_)static_cast<IAudioRenderClient*>(render_)->Release(); if(client_)static_cast<IAudioClient*>(client_)->Release(); client_=nullptr;render_=nullptr;ready_=false;bufferFrames_=0;sampleRate_=0;channels_=0;bitsPerSample_=0;CoUninitialize();
+ if(client_)static_cast<IAudioClient*>(client_)->Stop(); if(render_)static_cast<IAudioRenderClient*>(render_)->Release(); if(client_)static_cast<IAudioClient*>(client_)->Release(); client_=nullptr;render_=nullptr;ready_=false;bufferFrames_=0;sampleRate_=0;channels_=0;bitsPerSample_=0;
 #else
  ready_=false;
 #endif
