@@ -3,17 +3,20 @@
 #include <optional>
 #include <random>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace lx::core {
 struct Track {
   std::string id, title, artist, album, duration, filePath, songId;
   std::string source = "local";
+  std::string onlineJson{};
 };
 
 enum class SortField { Title, Album, Artist, Duration, Source };
 enum class SortDirection { Ascending, Descending, Random };
 using Indices = std::vector<std::size_t>;
+bool durationMismatch(std::string_view catalog,unsigned streamSeconds);
 Indices sortedOrder(const std::vector<Track>& tracks, SortField field, SortDirection direction);
 std::vector<Indices> duplicateGroups(const std::vector<Track>& tracks);
 

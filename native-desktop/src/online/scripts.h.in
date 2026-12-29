@@ -1,0 +1,5 @@
+#pragma once
+namespace lx::online {
+inline constexpr char bridgeScript[]=R"lxjs(@LX_BRIDGE@)lxjs";
+inline constexpr char searchScript[]=R"lxjs(@LX_SEARCH@)lxjs";
+}

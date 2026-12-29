@@ -53,9 +53,13 @@ std::vector<std::filesystem::path> chooseFiles(HWND parent, Pick kind) {
   DWORD options = 0;
   require(dialog->GetOptions(&options));
   options |= FOS_FORCEFILESYSTEM | FOS_NOCHANGEDIR | FOS_FILEMUSTEXIST;
-  if (kind == Pick::Directory) {
+  if (kind == Pick::Directory || kind == Pick::Destination) {
     options |= FOS_PICKFOLDERS;
-    dialog->SetTitle(L"添加文件夹中的歌曲（包含子目录）");
+    dialog->SetTitle(kind==Pick::Directory ? L"添加文件夹中的歌曲（包含子目录）" : L"选择音频保存目录");
+  } else if (kind==Pick::Script) {
+    const COMDLG_FILTERSPEC script{L"洛雪自定义音源",L"*.js"};
+    dialog->SetTitle(L"导入可信的自定义音源");
+    require(dialog->SetFileTypes(1,&script));
   } else {
     const COMDLG_FILTERSPEC backup{L"LX 歌单及数据库", L"*.lxmc;*.json;*.db;*.sqlite;*.sqlite3"};
     const COMDLG_FILTERSPEC audio{L"本地音频", L"*.wav;*.mp3;*.flac;*.m4a;*.aac;*.ogg"};

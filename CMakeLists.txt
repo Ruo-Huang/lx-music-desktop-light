@@ -48,8 +48,37 @@ else()
 endif()
 
 if(WIN32)
-  target_sources(lx_core PRIVATE native-desktop/src/platform/windows/file_tags.cpp)
-  target_link_libraries(lx_core PRIVATE propsys shell32 ole32 uuid)
+  enable_language(C)
+  if(POLICY CMP0135)
+    cmake_policy(SET CMP0135 NEW)
+  endif()
+  include(FetchContent)
+  FetchContent_Declare(lx_quickjs
+    URL https://codeload.github.com/quickjs-ng/quickjs/tar.gz/refs/tags/v0.11.0
+    URL_HASH SHA256=b456e6aa05522eed9cbf9dec1e947ba1ba6578fd09386391e581339ddabaa641
+    SOURCE_SUBDIR no-tools
+  )
+  FetchContent_MakeAvailable(lx_quickjs)
+  configure_file("${lx_quickjs_SOURCE_DIR}/LICENSE" QuickJS-LICENSE.txt COPYONLY)
+  # Deliberately omit quickjs-libc, the CLI and std/os modules.
+  add_library(lx_js STATIC
+    ${lx_quickjs_SOURCE_DIR}/cutils.c
+    ${lx_quickjs_SOURCE_DIR}/dtoa.c
+    ${lx_quickjs_SOURCE_DIR}/libregexp.c
+    ${lx_quickjs_SOURCE_DIR}/libunicode.c
+    ${lx_quickjs_SOURCE_DIR}/quickjs.c)
+  target_include_directories(lx_js SYSTEM PUBLIC ${lx_quickjs_SOURCE_DIR})
+  target_compile_definitions(lx_js PRIVATE _GNU_SOURCE WIN32_LEAN_AND_MEAN _WIN32_WINNT=0x0A00)
+  set(online_dir "${CMAKE_CURRENT_SOURCE_DIR}/native-desktop/src/online")
+  set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${online_dir}/bridge.js" "${online_dir}/search.js")
+  file(READ "${online_dir}/bridge.js" LX_BRIDGE)
+  file(READ "${online_dir}/search.js" LX_SEARCH)
+  configure_file("${online_dir}/scripts.h.in" online_scripts.h @ONLY)
+  target_include_directories(lx_core PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
+  target_sources(lx_core PRIVATE native-desktop/src/platform/windows/file_tags.cpp
+    native-desktop/src/online/runtime.cpp native-desktop/src/online/transport.cpp
+    native-desktop/src/audio/stream_player.cpp)
+  target_link_libraries(lx_core PRIVATE propsys shell32 ole32 uuid lx_js winhttp bcrypt crypt32 ws2_32 mfplay mfuuid)
   enable_language(RC)
   add_executable(lx-music WIN32
     native-desktop/src/app/main.cpp
@@ -93,6 +122,14 @@ if(LX_ENABLE_TESTS)
   add_executable(lx-layout-tests native-desktop/tests/layout_tests.cpp)
   target_include_directories(lx-layout-tests PRIVATE native-desktop/src)
   add_test(NAME lx-layout-tests COMMAND lx-layout-tests)
+  if(WIN32)
+    add_executable(lx-online-tests native-desktop/tests/online_tests.cpp)
+    target_link_libraries(lx-online-tests PRIVATE lx_core)
+    add_test(NAME lx-online-tests COMMAND lx-online-tests)
+    # Explicit network diagnostic. Never run third-party scripts in CTest/CI.
+    add_executable(lx-source-probe EXCLUDE_FROM_ALL native-desktop/tests/source_probe.cpp)
+    target_link_libraries(lx-source-probe PRIVATE lx_core mfplat mfreadwrite)
+  endif()
 endif()
 
 include(GNUInstallDirs)

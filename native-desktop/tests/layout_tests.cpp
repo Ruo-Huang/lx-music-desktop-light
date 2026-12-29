@@ -8,10 +8,12 @@ int main() {
   for (int width : {Layout::minWidth, 700, 800, 944, 1024, 1120, 1440, 1920}) {
     for (int height : {Layout::minHeight, 480, 640, 720, 900, 1080}) {
       for (int dpi : {96,120,144,168,192}) {
-        Layout l(width,height);
+        for (bool online:{false,true}) {
+        Layout l(width,height,online);
         auto px=[&](int value){return (value*dpi+48)/96;};
         for (int i=0;i<ControlCount;++i) {
           const Box& a=l.box[i];
+          if (!a.w && !a.h) continue;
           if (a.x<0 || a.y<0 || a.w<=0 || a.h<=0 ||
               px(a.right())>px(width) || px(a.bottom())>px(height))
             throw std::runtime_error("control outside client area");
@@ -23,6 +25,7 @@ int main() {
           }
         }
         ++cases;
+        }
       }
     }
   }

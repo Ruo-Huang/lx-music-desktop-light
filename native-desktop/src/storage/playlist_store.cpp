@@ -254,6 +254,41 @@ bool PlaylistStore::copyTrack(const std::string& track, const std::string& desti
     RETURNING id
   )sql", {track,destination}).empty();
 }
+std::string PlaylistStore::option(const std::string& key) {
+  return scalar(db_,"SELECT value FROM lx_options WHERE key=?",{key});
+}
+void PlaylistStore::setOption(const std::string& key,const std::string& value) {
+  db_.execute("INSERT OR REPLACE INTO lx_options(key,value) VALUES(?,?)",{key,value});
+}
+std::vector<std::string> PlaylistStore::sourceNames() {
+  std::vector<std::string> names;
+  db_.execute("SELECT substr(key,15) FROM lx_options WHERE key GLOB 'online.script.*' ORDER BY key",
+              {},[&](const auto& row){names.push_back(row[0]);});
+  return names;
+}
+void PlaylistStore::removeSource(const std::string& name) {
+  Transaction tx(db_);
+  db_.execute("DELETE FROM lx_options WHERE key=?",{"online.script."+name});
+  if (option("online.name")==name) setOption("online.name","");
+  tx.commit();
+}
+std::string PlaylistStore::onlineMetadata(const std::string& track) {
+  return scalar(db_,"SELECT backup FROM lx_tracks WHERE id=? AND source<>'local'",{track});
+}
+bool PlaylistStore::saveOnline(const std::string& list,const std::string& metadata) {
+  if (scalar(db_,"SELECT 1 WHERE json_extract(?1,'$.id')<>'' AND json_extract(?1,'$.name')<>'' "
+                 "AND json_extract(?1,'$.source') NOT IN ('','local') AND json_type(?1,'$.meta')='object'",
+                 {metadata}).empty()) throw std::runtime_error("在线歌曲信息不完整");
+  return !scalar(db_,R"sql(
+    INSERT INTO lx_tracks(list_id,position,title,artist,album,duration,file_path,song_id,source,backup)
+    SELECT ?1,coalesce((SELECT max(position)+1 FROM lx_tracks WHERE list_id=?1),0),
+      json_extract(?2,'$.name'),json_extract(?2,'$.singer'),json_extract(?2,'$.meta.albumName'),
+      json_extract(?2,'$.interval'),'',json_extract(?2,'$.id'),json_extract(?2,'$.source'),json(?2)
+    WHERE NOT EXISTS(SELECT 1 FROM lx_tracks WHERE list_id=?1 AND song_id=json_extract(?2,'$.id')
+                     AND source=json_extract(?2,'$.source'))
+    RETURNING id
+  )sql",{list,metadata}).empty();
+}
 void PlaylistStore::moveTrack(const std::string& list, const std::string& track, int direction) {
   Transaction tx(db_);
   auto pos = scalar(db_, "SELECT position FROM lx_tracks WHERE list_id=? AND id=?", {list,track});

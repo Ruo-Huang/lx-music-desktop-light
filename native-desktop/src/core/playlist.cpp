@@ -59,6 +59,15 @@ std::string duplicateKey(std::string name) {
 }
 }
 
+bool durationMismatch(std::string_view catalog,unsigned streamSeconds) {
+  const int expected=seconds(catalog);
+  if (expected<=0 || streamSeconds==0) return false;
+  const auto actual=static_cast<long long>(streamSeconds);
+  const auto difference=std::max(actual-expected,expected-actual);
+  // Allow rounding, encoder padding and small differences between editions.
+  return difference>5 && difference*5>expected;
+}
+
 Indices sortedOrder(const std::vector<Track>& tracks, SortField field, SortDirection direction) {
   Indices order(tracks.size());
   std::iota(order.begin(),order.end(),0);

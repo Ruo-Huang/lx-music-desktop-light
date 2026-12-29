@@ -6,13 +6,16 @@
 
 - `src/core` 播放模式、排序、同名歌曲分组和事件总线
 - `src/storage` 原生 SQLite 歌单库、洛雪歌单导入与导出
-- `src/audio` 音频引擎与 WASAPI 输出
+- `src/audio` 本地 WASAPI 输出与 Media Foundation 在线流播放
+- `src/online` 平台目录查询、QuickJS 音源接口和 WinHTTP 下载
 - `src/platform/windows` Win32 主窗口
-- `tests` 核心、歌单、导出、播放模式和布局测试
+- `tests` 核心、歌单、导出、播放模式、在线音乐和布局测试
 
 ## 构建
 
-在 Windows 11 x64 上使用 CMake 3.22+、MinGW-w64 C++20 和 zlib。以下配置要求支持压缩的 LXMC 歌单。若使用自定义工具链，可用 `-DZLIB_ROOT=...` 指定安装目录。
+在 Windows 11 x64 上使用 CMake 3.22+、MinGW-w64 C/C++20 和 zlib。以下配置要求支持压缩的 LXMC 歌单。若使用自定义工具链，可用 `-DZLIB_ROOT=...` 指定安装目录。
+
+首次配置会从 GitHub 下载 QuickJS-ng v0.11.0 源码并校验 SHA-256。离线构建可在配置命令后加 `-DFETCHCONTENT_SOURCE_DIR_LX_QUICKJS=D:/deps/quickjs-0.11.0` 指向已解压的同版本源码。脚本引擎静态链接，不依赖 Node、Electron 或浏览器内核。分发时请附上构建目录中的 `QuickJS-LICENSE.txt`。
 
 ```powershell
 cmake -S . -B build/native -G "MinGW Makefiles" -DCMAKE_BUILD_TYPE=Release -DCMAKE_REQUIRE_FIND_PACKAGE_ZLIB=ON -DZLIB_USE_STATIC_LIBS=ON
@@ -34,7 +37,25 @@ GitHub Actions 会在 Windows Runner 上生成 `lx-music-native-win64.exe` 和 `
 
 ## 播放设置
 
-点击音量上方的模式按钮切换，设置保存在当前库。列表循环在曲尾回到第一首，列表随机按轮次播放且不改动歌单，顺序播放在最后一首后停止，单曲循环重复当前歌曲，禁用歌曲切换在当前歌曲结束后停止。与原版一致，所有模式均可手动上下首。在线来源的信息可以随歌单导入导出，当前播放器只播放有本地文件的歌曲。
+点击音量上方的模式按钮切换，设置保存在当前库。列表循环在曲尾回到第一首，列表随机按轮次播放且不改动歌单，顺序播放在最后一首后停止，单曲循环重复当前歌曲，禁用歌曲切换在当前歌曲结束后停止。所有模式均可手动上下首。
+
+## 在线音乐
+
+1. 在「在线搜索」输入歌名或歌手后按回车。「综合」按各平台的结果顺序交替展示网易云、酷狗和酷我，保留同名的不同版本。可切换到单个平台重新查询，也可翻页。QQ 音乐目录在复测时有返回，但此前出现过 2001。咪咕目录仍返回 411。
+2. 选中歌曲后点击「加入歌单」，或在右键菜单选择目标歌单。搜索和收藏无需导入音源。歌单保存平台、歌曲 ID 和原版 LX v2 所需的元数据。同一平台的同一条目只添加一次。
+3. 在「音源设置」导入可信的 LX `.js` 脚本，确认后离线检查初始化。可保存多个脚本、选择当前脚本、停用或移除。脚本以明文副本保存在当前库内，导出 LXMC 或 JSON 歌单时不包含脚本。不要分享含有私密配置的数据库。
+4. 双击在线歌曲，播放器会请求当前音源的 `musicUrl`，再将地址交给 Windows 异步播放。从搜索结果开始播放时，当前页成为播放队列，翻页或切换平台不会改变正在播放的队列。播放和下载音质可在「音源设置」中选择。
+5. 对有权下载的歌曲，点击「下载」或在歌单中右键选「通过音源下载」，选择保存目录。一次下载一个文件，上限 512 MiB。下载时可取消，重名文件自动加序号。下载不会修改原歌单条目。
+
+播放失败时，点击底部的「播放失败」查看歌曲、平台、脚本文件和失败原因。在「音源设置 → 选择音源并重试播放」可以手动指定另一个已导入的可信脚本。程序不会在后台自动改用其他脚本。若平台返回 `1405 非法appId参数`，说明应用标识未获接受，请检查音源的接入配置或切换至已获授权的音源。更换音质无法解决应用标识错误。
+
+音源接口参照原版 `src/main/modules/userApi/renderer/preload.js`、`src/common/utils/tools.ts` 和 `src/renderer/core/music/utils.ts`。使用桌面脚本接口版本 `2.0.0`，将歌单 v2 的 `meta` 转换为脚本所需的 `musicInfo`。自动音质在歌曲和音源均声明支持 320k 时优先使用 320k，否则优先选 128k。手动选择的音质不自动替换。
+
+脚本在进程内运行，支持 LX 初始化、请求事件、HTTP、部分 buffer 和 MD5 接口。未提供 Node、文件系统或系统命令接口。脚本可以向外部服务发送请求，离线初始化成功不保证服务可用或脚本可信。只导入已审查且有权使用的脚本。平台目录、音源授权、音频编码及服务器对流式播放的支持都会影响结果。
+
+原版在 `src/main/modules/userApi/rendererEvent/rendererEvent.ts` 中加载和复用音源，在 `src/renderer/core/music/online.ts` 中优先查询播放地址缓存。原生版在首次播放或下载时创建当前音源的 QuickJS 会话，切歌时复用，切换、停用或重新导入脚本时释放。最多缓存 8 条临时地址，每条 5 分钟，仅保存在内存中。播放失败或链接时长与目录相差超过 5 秒且超过 20% 时会清空缓存。时长不符会在底栏提示。
+
+同一主机的请求排队执行，合并并发的相同 GET，遵守服务的 `Retry-After`。播放取址收到 HTTP 429 时保留会话，显示 60 秒倒计时，之后最多再尝试一次；可按「取消」或切歌中断。下载不自动重试。HTTP 404 表示该请求的远端资源未找到，可在音源设置中手动换源。
 
 ## 隔离验证
 
@@ -49,3 +70,29 @@ GitHub Actions 会在 Windows Runner 上生成 `lx-music-native-win64.exe` 和 `
 .\build\native\lx-music-native-win64.exe --test-db .\dist\lx_list_part_local.lxmc
 .\build\native\lx-music-native-win64.exe --library .\build\native\demo.db
 ```
+
+CTest 默认离线运行。以下命令可选，分别检查脚本离线初始化、通过本机 HTTP 服务播放两秒静音，以及联网搜索「钢琴」并将结果保存到内存库。静音测试需要 Python 3 和可用的音频输出设备。目录测试仅查询歌曲信息，不加载第三方脚本，不下载音乐。
+
+```powershell
+.\build\native\lx-online-tests.exe --offline-inspect .\dist\test_source.js .\dist\test_source1.js
+.\build\native\lx-online-tests.exe --offline-resolve .\dist\test_source.js .\dist\test_source1.js .\dist\lx-music-source.js
+python native-desktop/tests/check_stream.py .\build\native\lx-online-tests.exe
+.\build\native\lx-online-tests.exe --catalog
+```
+
+`--offline-resolve` 针对上述本地样例模拟 HTTP 成功和失败响应，验证脚本调用与报错。该模式不访问任何音源服务，不验证令牌、平台权限或真实链接有效期。
+
+### 真实联网诊断
+
+以下独立工具不会随常规构建或 CTest 自动执行。它读取仓库 `dist` 中的指定脚本。请在仓库根目录运行，仅对已审查的脚本执行联网验证。脚本会向各自服务发送请求。工具不打印完整播放链接或令牌，不保存媒体，不改变系统音量。
+
+```powershell
+cmake --build build/native --target lx-source-probe
+.\build\native\lx-source-probe.exe --preview
+.\build\native\lx-source-probe.exe --flower-tx
+.\build\native\lx-source-probe.exe --star-delayed-check
+```
+
+- `--preview` 在禁网回调中列出脚本的初始请求目标。
+- `--flower-tx` 用 `test_source.js` 请求 QQ 音乐目录中的 1000 Hz 测试信号。
+- `--star-delayed-check` 用 `test_source1.js` 请求酷狗目录中的 60 Hz 正弦信号。先核对文件大小，再检查解码后 2 秒内的信号能量，目标频率占比超过 80% 才静音播放到自然结束，并从内存缓存重播。若服务持续拒绝、目录条目变化或信号不符，工具返回非零退出码。

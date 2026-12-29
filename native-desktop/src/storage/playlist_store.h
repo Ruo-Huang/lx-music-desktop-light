@@ -34,6 +34,12 @@ class PlaylistStore {
   core::PlayMode playMode();
   void setPlayMode(core::PlayMode mode);
   bool copyTrack(const std::string& track, const std::string& destination);
+  bool saveOnline(const std::string& list,const std::string& metadata);
+  std::string onlineMetadata(const std::string& track);
+  std::string option(const std::string& key);
+  void setOption(const std::string& key,const std::string& value);
+  std::vector<std::string> sourceNames();
+  void removeSource(const std::string& name);
   void moveTrack(const std::string& list, const std::string& track, int direction);
   std::string importFile(const std::filesystem::path& source);
   void exportFile(const std::filesystem::path& path, const std::string& list);
