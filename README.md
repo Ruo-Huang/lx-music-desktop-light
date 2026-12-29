@@ -1,3 +1,7 @@
+> **Windows 11 x64 原生轻量版 · UI v4**　[构建和使用](native-desktop/README.md) · [改进记录与路线](docs/native-roadmap.md) · [验收记录](docs/native-validation.md) · [内存实测](docs/performance-baseline.md)
+>
+> 原生播放器使用 C++20、Win32 和 WASAPI。下方的 Electron 徽章、下载链接和平台说明属于保留的原版工程。原生程序请从本仓库的 [Windows 构建](https://github.com/Ruo-Huang/lx-music-desktop-light/actions/workflows/native-build.yml) 获取。
+
 <p align="center"><a href="https://github.com/lyswhut/lx-music-desktop"><img width="200" src="https://github.com/lyswhut/lx-music-desktop/blob/master/doc/images/icon.png" alt="lx-music logo"></a></p>
 
 <h1 align="center">LX Music 桌面版</h1>
@@ -168,13 +172,6 @@
 
 ## C++ 原生桌面重构
 
-Windows 11 原生重构位于 [`native-desktop/`](native-desktop/)。它与现有 Electron 版本并行保留，当前包含：
+[原生工程](native-desktop/) 已支持本地歌单编辑和导入导出、五种播放模式、在线搜索、LX 音源、播放和下载。UI v4 将在线内容、我的列表、我的下载和设置分成四个入口，底部播放栏常驻。
 
-- C++20 + CMake 构建
-- Win32 Windows 11 主窗口和单实例
-- SQLite 只读兼容层
-- WASAPI 音频输出初始化层
-- 播放器状态与线程安全事件总线
-- GitHub Actions Windows Release 构建和 SHA-256 校验产物
-
-构建入口和阶段性说明见 [`native-desktop/README.md`](native-desktop/README.md)。
+原生程序独立运行，无需 Electron、Chromium 或 Node.js。仓库保留原版源码以核对数据格式和接口。下一步优先降低本地长音频的播放内存，详见[功能矩阵](docs/feature-matrix.md)及[改进路线](docs/native-roadmap.md)。

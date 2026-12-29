@@ -1,6 +1,16 @@
-# Native Desktop
+# LX Music 轻量版 · Windows 原生手册
 
-这是 LX Music 的 C++20 Windows 11 原生桌面重构目录。原 Electron 工程仍位于仓库原有目录，两个版本并行维护以保证兼容迁移。
+当前为 UI v4。使用 Windows 11 x64 原生程序时，开发和运行均无需安装 Electron、Chromium 或 Node.js。原版源码保留供兼容性核对。下文命令从仓库根目录执行。
+
+[改进记录与下一步](../docs/native-roadmap.md) · [验收表](../docs/native-validation.md) · [功能矩阵](../docs/feature-matrix.md) · [内存基线](../docs/performance-baseline.md) · [数据兼容](../docs/database-compatibility.md)
+
+## 首次使用
+
+1. 从 [Windows 构建记录](https://github.com/Ruo-Huang/lx-music-desktop-light/actions/workflows/native-build.yml) 选择对应提交的成功运行，下载并解压 `lx-music-native-windows-<提交号>`。对照随包的 `SHA256SUM.txt` 核对 EXE。校验命令见[验收记录](../docs/native-validation.md)。
+2. 完全退出其他原生实例。直接启动 `lx-music-native-win64.exe` 沿用默认原生库。需要独立体验时，在可写目录使用 `--library` 指定新的测试库。旧版测试包里的独立数据库不会自动合并。
+3. 在「我的列表」添加本地文件或导入备份。在线搜索可直接使用，在线取址和下载需要自行选择有权使用的音源。联网封面和歌词默认开启，可在播放前到「设置」分别关闭。
+
+![UI v4 的列表和播放模式浮层，使用测试数据](../docs/images/native-ui-v4.png)
 
 ## 目录
 
@@ -60,7 +70,7 @@ Pop-Location
 
 ## 在线音乐
 
-1. 在「在线搜索」输入歌名或歌手后按回车。「综合」按各平台的结果顺序交替展示网易云、酷狗和酷我，保留同名的不同版本。可切换到单个平台重新查询，也可翻页。QQ 音乐目录在复测时有返回，但此前出现过 2001。咪咕目录仍返回 411。
+1. 在「在线搜索」输入歌名或歌手后按回车。「综合」按各平台的结果顺序交替展示网易云、酷狗和酷我，保留同名的不同版本。可切换到单个平台重新查询，也可翻页。QQ 音乐与咪咕分别有返回 2001 和 411 的历史记录，实际可用性取决于平台。
 2. 选中歌曲后点击「加入歌单」，或在右键菜单选择目标歌单。搜索和收藏无需导入音源。歌单保存平台、歌曲 ID 和原版 LX v2 所需的元数据。同一平台的同一条目只添加一次。
 3. 在「音源设置」导入可信的 LX `.js` 脚本，确认后离线检查初始化。可保存多个脚本、选择当前脚本、停用或移除。脚本以明文副本保存在当前库内，导出 LXMC 或 JSON 歌单时不包含脚本。不要分享含有私密配置的数据库。
 4. 双击在线歌曲，播放器会请求当前音源的 `musicUrl`，再将地址交给 Windows 异步播放。从搜索结果开始播放时，当前页成为播放队列，翻页或切换平台不会改变正在播放的队列。播放和下载音质可在「音源设置」中选择。
@@ -75,7 +85,7 @@ Pop-Location
 
 原版在 `src/main/modules/userApi/rendererEvent/rendererEvent.ts` 中加载和复用音源，在 `src/renderer/core/music/online.ts` 中优先查询播放地址缓存。原生版在首次播放或下载时创建当前音源的 QuickJS 会话，切歌时复用，切换、停用或重新导入脚本时释放。最多缓存 8 条临时地址，每条 5 分钟，仅保存在内存中。播放失败或链接时长与目录相差超过 5 秒且超过 20% 时会清空缓存。时长不符会在底栏提示。
 
-同一主机的请求排队执行，合并并发的相同 GET，遵守服务的 `Retry-After`。播放取址收到 HTTP 429 时保留会话，显示 60 秒倒计时，之后最多再尝试一次；可按「取消」或切歌中断。下载不自动重试。HTTP 404 表示该请求的远端资源未找到，可在音源设置中手动换源。
+同一主机的请求排队执行，合并并发的相同 GET，遵守服务的 `Retry-After`。播放取址收到 HTTP 429 时保留会话，显示 60 秒倒计时，之后最多再尝试一次。点击播放区的取消图标或切歌可中断。下载不自动重试。HTTP 404 表示该请求的远端资源未找到，可在音源设置中手动换源。
 
 ## 隔离验证
 
@@ -91,7 +101,7 @@ Pop-Location
 .\build\native\lx-music-native-win64.exe --library .\build\native\demo.db
 ```
 
-CTest 默认离线运行。以下命令可选，分别检查脚本离线初始化、通过本机 HTTP 服务播放两秒静音，以及联网搜索「钢琴」并将结果保存到内存库。静音测试需要 Python 3 和可用的音频输出设备。目录测试仅查询歌曲信息，不加载第三方脚本，不下载音乐。
+CTest 默认离线运行。下列命令按需运行。前两条需要自行提供对应的本地测试脚本，分别验证离线初始化和模拟取址。后两条通过本机 HTTP 服务播放两秒静音，以及联网搜索「钢琴」并将结果保存到内存库。静音测试需要 Python 3 和可用的音频输出设备。目录测试仅查询歌曲信息，不加载第三方脚本，不下载音乐。
 
 ```powershell
 .\build\native\lx-online-tests.exe --offline-inspect .\dist\test_source.js .\dist\test_source1.js
@@ -104,7 +114,7 @@ python native-desktop/tests/check_stream.py .\build\native\lx-online-tests.exe
 
 ### 真实联网诊断
 
-以下独立工具不会随常规构建或 CTest 自动执行。它读取仓库 `dist` 中的指定脚本。请在仓库根目录运行，仅对已审查的脚本执行联网验证。脚本会向各自服务发送请求。工具不打印完整播放链接或令牌，不保存媒体，不改变系统音量。
+以下独立工具不会随常规构建或 CTest 自动执行。它读取本地 `dist` 中的指定脚本。脚本、真实歌单和测试音频均不随 Git 克隆分发。请在仓库根目录运行，仅对已审查的脚本执行联网验证。脚本会向各自服务发送请求。工具不打印完整播放链接或令牌，不保存媒体，不改变系统音量。
 
 ```powershell
 cmake --build build/native --target lx-source-probe
