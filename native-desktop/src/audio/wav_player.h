@@ -1,11 +1,34 @@
 #pragma once
-#include "wasapi_output.h"
-#include "wav_decoder.h"
 #include <atomic>
 #include <filesystem>
 #include <thread>
-namespace lx::audio { class WavPlayer { public: ~WavPlayer(); bool start(const std::filesystem::path& path,std::string* error=nullptr,const std::filesystem::path& logPath={}); void stop(); void seekFraction(double fraction); void setVolume(float volume); void setPaused(bool paused){paused_=paused;} bool paused() const noexcept{return paused_;} std::uint32_t positionFrames() const noexcept{return positionFrames_;} std::uint32_t totalFrames() const noexcept{return totalFrames_;} std::uint32_t sampleRate() const noexcept{return sampleRate_;} private: void run(PcmBuffer buffer); void log(const std::string& message); std::atomic<bool> running_{false}; std::thread thread_; WasapiOutput output_; std::filesystem::path logPath_; std::atomic<bool> paused_{false}; std::atomic<std::uint32_t> positionFrames_{0}; std::atomic<std::uint32_t> totalFrames_{0}; std::atomic<std::uint32_t> sampleRate_{0}; std::atomic<std::uint32_t> seekFrame_{UINT32_MAX}; }; }
+#include <future>
+#include <cstdint>
 
-
-
-
+namespace lx::audio {
+class WavPlayer {
+ public:
+  ~WavPlayer();
+  bool start(const std::filesystem::path&,std::string* error=nullptr,
+             const std::filesystem::path& logPath={},bool maxChannels=false,double startSeconds=0);
+  void stop();
+  void seekFraction(double);
+  void setVolume(float volume){volume_=volume;}
+  void setPaused(bool paused){paused_=paused;}
+  bool paused() const {return paused_;}
+  bool ended() const {return ended_;}
+  bool failed() const {return failed_;}
+  uint64_t positionFrames() const {return positionFrames_;}
+  uint64_t totalFrames() const {return totalFrames_;}
+  unsigned sampleRate() const {return sampleRate_;}
+ private:
+  void run(const std::filesystem::path&,bool,double,std::promise<std::string>&);
+  void log(const std::string&);
+  std::thread thread_;
+  std::filesystem::path logPath_;
+  std::atomic<bool> running_{},paused_{},ended_{},failed_{};
+  std::atomic<float> volume_{1};
+  std::atomic<uint64_t> positionFrames_{},totalFrames_{},seekFrame_{UINT64_MAX};
+  std::atomic<unsigned> sampleRate_{};
+};
+}

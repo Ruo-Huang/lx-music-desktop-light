@@ -1,6 +1,6 @@
 # 数据兼容与恢复边界
 
-UI v4 使用独立的原生库。默认位置为 `%LOCALAPPDATA%\LX Music Native\playlists.db`。测试包里通过 `--library` 创建的库与默认库彼此独立。
+原生 v5 继续使用独立的原生库。默认位置为 `%LOCALAPPDATA%\LX Music Native\playlists.db`。测试包里通过 `--library` 创建的库与默认库彼此独立。
 
 | 操作 | 读取内容 | 写入范围 |
 |---|---|---|

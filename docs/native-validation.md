@@ -1,5 +1,37 @@
 # 原生播放器验收记录
 
+最新检查见 [v5.1 稳定性复现与压力测试](native-stability.md)。
+
+## 2026-12-31 · 原生 v5
+
+Windows 11 x64、MinGW 13.2、CMake Release，使用本地依赖源码。下列检查使用测试目录、内存库和临时音频副本。打包范围排除了测试库、曲目、下载内容、脚本与个人路径。
+
+| 原编号 | 本轮实测 | 仍需验证 |
+|---|---|---|
+| 01、10、12 | 6/6 CTest 连续三轮通过，包括原有布局、歌单、在线模拟和新增设置测试。窗口测试覆盖设置导航、点击持久化、暂停、定时、拖词跳转、记忆恢复、自动播放、出错跳过以及音量和静音。 | 多屏缩放、系统快捷键实际冲突、读屏交互。 |
+| 02–04 | 只读检查样例库和转换库完整性。1,235 条 LXMC 对照 8 个字段一致。原生导出再导入的歌曲 ID 和路径顺序一致。 | 不代表所有路径仍可播放。 |
+| 05、06 | 本地 Release 未签名，已核对压缩包完整性和随包 EXE 的 SHA-256。 | 未推送或触发云端构建。 |
+| 07、08 | 提供的 WAV、MP3 和 FLAC 在应用内零增益输出下通过暂停、四次定位、恢复和曲尾检查。FLAC 单独跳到末尾前半秒，解码恰好半秒帧数。回环 HTTP 的静音流通过。 | 未评价实曲听感，实际多声道输出及拔插设备未验证。 |
+| 13–15 | 核对本地 LRC 偏移、多时间戳、LX 扩展、翻译与罗马音换序、繁体、逐字计时和 UTF-8 / GBK。三个音频样本的副本均可写入和读回歌词标签。 | 真实托盘、任务栏、窗口置顶和全屏覆盖场景需人工确认。 |
+| 16–18 | 两个本地测试音源通过离线初始化，三个脚本通过模拟取址。队列并发上限、取消、换源、同名跳过、文件命名、歌词标签和同名文件另存均有离线检查。 | 未用外部服务获取音乐。真实音源授权、命中率、限流和完整联网下载未实测。 |
+| 20 | 三轮隐藏窗口测量结果和 EXE 标识见[性能报告](performance-baseline.md)。 | 尚无同机 Electron 进程树、前台播放和长时对照。 |
+
+复测命令在仓库根目录执行。最后三项使用本机测试素材，`roundtrip.lxmc` 需要指定一个尚未存在的输出文件。
+
+```powershell
+ctest --test-dir build/native --no-tests=error --output-on-failure
+cmake --build build/native --target lx-window-check --parallel 4
+Push-Location build/native
+.\lx-window-check.exe
+Pop-Location
+python native-desktop/tests/check_stream.py .\build\native\lx-online-tests.exe
+python dist/handover-2c26b028/verify.py
+.\build\native\lx-playlist-tests.exe dist/lx_list_part_local.lxmc dist/lxmc_import_test.db build/native/roundtrip.lxmc
+.\build\native\lx-settings-tests.exe dist/test.wav dist/test.mp3 dist/test.flac
+```
+
+## 历史验收 · UI v4
+
 2026-12-30 · Windows 11 x64 · UI v4 `37900ae4`。沿用 `2c26b028` 交接表中的 20 个编号。本地原表和旧包说明保留当时状态，后续复测在此追加。**已验收**表示用户确认对应流程，**通过**仅指所列检查，**部分**表示仍有未覆盖场景。
 
 ## 用户验收与本地回归

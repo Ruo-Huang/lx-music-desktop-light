@@ -152,6 +152,18 @@ std::vector<Track> PlaylistStore::downloads() {
     [&](const auto& r){history.push_back({"dl:"+r[0],r[1],r[2],r[3],r[4],r[5],"","local"});});
   return history;
 }
+std::vector<Track> PlaylistStore::lastOnline() {
+  std::vector<Track> result;
+  db_.execute(R"sql(
+    SELECT json_extract(value,'$.id'),json_extract(value,'$.name'),json_extract(value,'$.singer'),
+           json_extract(value,'$.meta.albumName'),json_extract(value,'$.interval'),json_extract(value,'$.source'),value
+    FROM lx_options WHERE key='player.lastOnline' AND json_valid(value)
+  )sql",{},[&](const auto& row) {
+    if (!row[0].empty() && !row[5].empty() && row[5]!="local")
+      result.push_back({"search:"+row[0],row[1],row[2],row[3],row[4],"",row[0],row[5],row[6]});
+  });
+  return result;
+}
 void PlaylistStore::forgetDownload(const std::string& id) {
   if (id.starts_with("dl:")) db_.execute("DELETE FROM lx_downloads WHERE id=?",{id.substr(3)});
 }
@@ -271,7 +283,8 @@ bool PlaylistStore::copyTrack(const std::string& track, const std::string& desti
   )sql", {track,destination}).empty();
 }
 std::string PlaylistStore::option(const std::string& key) {
-  return scalar(db_,"SELECT value FROM lx_options WHERE key=?",{key});
+  // The SQLite wrapper returns NUL-terminated text. Reject a truncated option before conversion.
+  return scalar(db_,"SELECT value FROM lx_options WHERE key=? AND instr(value,char(0))=0",{key});
 }
 void PlaylistStore::setOption(const std::string& key,const std::string& value) {
   db_.execute("INSERT OR REPLACE INTO lx_options(key,value) VALUES(?,?)",{key,value});

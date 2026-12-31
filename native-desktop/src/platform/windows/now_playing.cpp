@@ -90,42 +90,40 @@ fs::path cacheDir() {
   CoTaskMemFree(appData);
   return dir;
 }
-Lyrics parseLyrics(std::string raw) {
-  if (raw.starts_with("\xef\xbb\xbf")) raw.erase(0,3);
-  Lyrics lyrics;
-  double offset=0;
-  std::istringstream lines(raw);
-  std::string line;
-  while (std::getline(lines,line)) {
-    if (!line.empty() && line.back()=='\r') line.pop_back();
-    if (line.starts_with("[offset:")) {
-      try {offset=std::stoi(line.substr(8))/1000.;} catch (...) {}
-      continue;
-    }
-    std::size_t start=0;
-    std::vector<double> times;
-    while (start<line.size() && line[start]=='[') {
-      auto end=line.find(']',start);
-      if (end==std::string::npos) break;
-      auto stamp=line.substr(start+1,end-start-1);
-      auto colon=stamp.find(':');
-      if (colon!=std::string::npos) try {
-        double sec=std::stod(stamp.substr(0,colon))*60.+std::stod(stamp.substr(colon+1));
-        if (std::isfinite(sec)) times.push_back(sec);
-      } catch (...) {}
-      start=end+1;
-    }
-    if (times.empty()) continue;
-    auto text=wide(line.substr(start,2048));
-    for (double t:times) {
-      if (lyrics.size()>=20000) break;
-      lyrics.emplace_back(t,text);
-    }
-  }
-  for (auto& line:lyrics) line.first=std::max(0.,line.first-offset);
-  std::stable_sort(lyrics.begin(),lyrics.end(),[](const auto& a,const auto& b){return a.first<b.first;});
-  return lyrics;
+ }
+// Stage next to the destination so readers only ever see a complete file.
+bool publishLyrics(const fs::path& path,const std::string& data,bool replace,std::stop_token stop) {
+  GUID id{};
+  wchar_t name[48]{};
+  if (data.empty() || data.size()>MAXDWORD || stop.stop_requested() ||
+      FAILED(CoCreateGuid(&id)) || !StringFromGUID2(id,name,48)) return false;
+  auto temp=path.parent_path()/(std::wstring(name)+L".part");
+  auto file=CreateFileW(temp.c_str(),GENERIC_WRITE,0,nullptr,CREATE_NEW,FILE_ATTRIBUTE_NORMAL,nullptr);
+  if (file==INVALID_HANDLE_VALUE) return false;
+  DWORD n{};
+  bool written=WriteFile(file,data.data(),DWORD(data.size()),&n,nullptr) && n==data.size();
+  if (CloseHandle(file) && written && !stop.stop_requested() &&
+      MoveFileExW(temp.c_str(),path.c_str(),replace ? MOVEFILE_REPLACE_EXISTING : 0)) return true;
+  DeleteFileW(temp.c_str());
+  return false;
 }
+std::string encodeCover(const CoverImage& image) {
+  if (!image) return {};
+  IStream* stream{};
+  if (FAILED(CreateStreamOnHGlobal(nullptr,TRUE,&stream))) return {};
+  Gdiplus::Bitmap bmp(image.get(),nullptr);
+  CLSID png{0x557cf406,0x1a04,0x11d3,{0x9a,0x73,0,0,0xf8,0x1e,0xf3,0x2e}};
+  std::string data;
+  STATSTG stat{};
+  if (bmp.Save(stream,&png,nullptr)==Gdiplus::Ok && SUCCEEDED(stream->Stat(&stat,STATFLAG_NONAME))
+      && stat.cbSize.QuadPart<=4*1024*1024) {
+    data.resize(stat.cbSize.LowPart);
+    ULONG read{};
+    if (FAILED(stream->Seek({},STREAM_SEEK_SET,nullptr)) ||
+        FAILED(stream->Read(data.data(),ULONG(data.size()),&read)) || read!=data.size()) data.clear();
+  }
+  stream->Release();
+  return data;
 }
 CoverImage loadCover(const core::Track& song,bool allowNetwork,std::stop_token stop) {
   if (!song.filePath.empty()) {
@@ -170,11 +168,14 @@ CoverImage loadCover(const core::Track& song,bool allowNetwork,std::stop_token s
   auto json=get("https://itunes.apple.com/search?country=us&entity=song&limit=1&term="+terms,stop);
   return artwork(field(json,"$.results[0].artworkUrl100"));
 }
-Lyrics lyricsFor(const core::Track& song,bool allowNetwork,bool refresh,std::stop_token stop) {
+LyricData lyricsFor(const core::Track& song,bool allowNetwork,bool refresh,std::stop_token stop,
+                    online::SourceSession* session) {
   fs::path file=wide(song.filePath);
   if (!file.empty()) {
-    auto local=parseLyrics(readSmall(fs::path(file).replace_extension(L".lrc")));
-    if (!local.empty()) return local;
+    auto local=unpackLyrics(readSmall(fs::path(file).replace_extension(L".lrc")));
+    if (!local.lines(true).empty()) return local;
+    local=unpackLyrics(embeddedLyrics(file));
+    if (!local.lines(true).empty()) return local;
   }
   auto dir=cacheDir();
   auto key=file.empty()?wide(song.source+"|"+song.songId+"|"+song.title+"|"+song.artist):file.wstring();
@@ -183,11 +184,22 @@ Lyrics lyricsFor(const core::Track& song,bool allowNetwork,bool refresh,std::sto
   if (!refresh && !dir.empty()) {
     auto saved=fs::last_write_time(path,ec);
     if (!ec && fs::file_time_type::clock::now()-saved<std::chrono::hours(720)) {
-      auto cached=parseLyrics(readSmall(path));
-      if (!cached.empty()) return cached;
+      auto cached=unpackLyrics(readSmall(path));
+      if (!cached.lines(true).empty()) return cached;
     }
   }
   if (!allowNetwork || song.title.empty()) return {};
+  if (session && !song.onlineJson.empty()) try {
+    auto json=session->lyrics(song.onlineJson,[stop](const auto& r){return online::request(r,stop);},stop);
+    LyricData rich{field(json,"$.lyric"),field(json,"$.tlyric"),field(json,"$.rlyric"),field(json,"$.lxlyric")};
+    if (!rich.lines(true).empty()) {
+      if (!dir.empty() && !stop.stop_requested()) {
+        fs::create_directories(dir,ec);
+        if (!ec) publishLyrics(path,rich.serialize(false,false,true),true,stop);
+      }
+      return rich;
+    }
+  } catch (const std::exception&) {}
   auto query="https://lrclib.net/api/get?artist_name="+encode(song.artist)+"&track_name="+encode(song.title);
   auto data=field(get(query,stop),"$.syncedLyrics");
   if (data.empty() && !stop.stop_requested()) {
@@ -195,10 +207,10 @@ Lyrics lyricsFor(const core::Track& song,bool allowNetwork,bool refresh,std::sto
                      (song.artist.empty()?"":"&artist_name="+encode(song.artist)),stop);
     data=field(results,"$[0].syncedLyrics");
   }
-  auto parsed=parseLyrics(data);
-  if (!parsed.empty() && !dir.empty() && !stop.stop_requested()) {
+  auto parsed=unpackLyrics(data);
+  if (!parsed.lines(false).empty() && !dir.empty() && !stop.stop_requested()) {
     fs::create_directories(dir,ec);
-    if (!ec) std::ofstream(path,std::ios::binary|std::ios::trunc)<<data;
+    if (!ec) publishLyrics(path,data,true,stop);
   }
   return parsed;
 }

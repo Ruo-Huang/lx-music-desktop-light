@@ -185,12 +185,24 @@ Response request(const Request& req,std::stop_token stop) { return perform(req,{
 void transfer(const std::string& url,const Sink& sink,std::stop_token stop) {
   perform({url,"GET","","",10000},sink,stop);
 }
-std::filesystem::path download(const std::string& url,const fs::path& directory,std::wstring name,
-                              const Transfer& read,std::stop_token stop) {
-  validateUrl(url);
+std::wstring safeComponent(std::wstring name) {
   for (auto& c:name) if (c<32 || wcschr(L"\\/:*?\"<>|",c)) c=L'_';
-  if (name.size()>128) name.resize(128);
+  if (name.size()>120) name.resize(120);
+  while (!name.empty() && (name.back()==L'.' || name.back()==L' ' || IS_HIGH_SURROGATE(name.back()))) name.pop_back();
   if (name.empty()) name=L"audio";
+  auto base=name.substr(0,name.find(L'.'));
+  CharUpperBuffW(base.data(),DWORD(base.size()));
+  if (base==L"CON" || base==L"PRN" || base==L"AUX" || base==L"NUL" ||
+      (base.size()==4 && (base.starts_with(L"COM") || base.starts_with(L"LPT")) && iswdigit(base[3])))
+    name.insert(0,1,L'_');
+  return name;
+}
+std::filesystem::path download(const std::string& url,const fs::path& directory,std::wstring name,
+                              const Transfer& read,std::stop_token stop,bool skipExists,const BeforePublish& prepare) {
+  validateUrl(url);
+  name=safeComponent(std::move(name));
+  if (skipExists) for (auto ext:{L".flac",L".mp3",L".m4a",L".wav",L".aac",L".ogg"})
+    if (fs::exists(directory/(name+ext))) return {};
   fs::create_directories(directory);
   GUID id{};
   if (FAILED(CoCreateGuid(&id))) throw std::runtime_error("无法创建下载任务");
@@ -211,11 +223,20 @@ std::filesystem::path download(const std::string& url,const fs::path& directory,
     });
     file.close();
     auto suffix=extension(start);
+    if (stop.stop_requested()) throw std::runtime_error("已取消下载");
+    if (prepare) {
+      auto staged=temporary;
+      staged+=suffix;
+      fs::rename(temporary,staged);
+      temporary=std::move(staged);
+      prepare(temporary);
+    }
     for (int n=0;n<1000;++n) {
       auto destination=directory/(name+(n ? L" ("+std::to_wstring(n)+L")" : L"")+suffix);
       if (stop.stop_requested()) throw std::runtime_error("已取消下载");
       if (MoveFileW(temporary.c_str(),destination.c_str())) return destination;
       if (GetLastError()!=ERROR_ALREADY_EXISTS && GetLastError()!=ERROR_FILE_EXISTS) break;
+      if (skipExists) {fs::remove(temporary);return {};}
     }
     throw std::runtime_error("无法保存下载文件");
   } catch (...) {

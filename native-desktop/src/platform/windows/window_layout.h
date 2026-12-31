@@ -9,7 +9,7 @@ enum Control {
   Discover, LibraryTab, DownloadsTab, SettingsTab, Sources, Lists, Create, Import,
   ExportList, SortList, Duplicates, Rename, DeleteList, More, Search, Add, Folder, Up, Down, Remove,
   Combined, WY, TX, KG, KW, MG, Submit, Collect, Download, PrevPage, NextPage,
-  TrackTab, PlaylistTab, Back, OpenDir, CoverSetting, LyricSetting, DesktopSetting,
+  TrackTab, PlaylistTab, Back, OpenDir,
   Songs, Previous, Play, Next, Status, Seek, Mode, Speaker, LyricButton,
   Flyout, ModeLoop, ModeRandom, ModeSequence, ModeSingle, ModeStop, Volume, ControlCount
 };
@@ -60,11 +60,7 @@ struct Layout {
       box[Remove]={right-76,18,36,36};
       box[Download]={right-116,18,36,36};
     }else{
-      int y=78;
-      for (auto id:{Sources,CoverSetting,LyricSetting,DesktopSetting}) {
-        box[id]={left,y,std::min(700,right-left),62};
-        y+=68;
-      }
+      box[Sources]={right-219,13,219,40};
     }
     if(page!=Page::Settings) box[Songs]={left,141,right-left,footer-149};
     box[Seek]={rail,footer-5,w-rail,10};

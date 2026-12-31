@@ -352,6 +352,36 @@ Resolved SourceSession::resolvePlayback(const std::string& metadata,const std::s
   countdown(0);
   return resolve(metadata,quality,fetch,stop);
 }
+std::string SourceSession::lyrics(const std::string& metadata,const Fetch& fetch,std::stop_token stop) {
+  std::unique_lock lock(impl_->mutex,std::defer_lock);
+  while (!lock.try_lock_for(std::chrono::milliseconds(40)))
+    if (stop.stop_requested()) return {};
+  if (stop.stop_requested()) return {};
+  return invoke(metadata,"auto",fetch,stop,true);
+}
+// All callers hold the session lock while accessing QuickJS.
+std::string SourceSession::invoke(const std::string& metadata,const std::string& quality,
+                                  const Fetch& fetch,std::stop_token stop,bool lyric) {
+  auto& vm=impl_->runtime;
+  if (!vm) {
+    auto initialized=std::make_unique<Runtime>(fetch,stop,15);
+    initialized->load(impl_->script);
+    initialized->prepare();
+    vm=std::move(initialized);
+  }
+  vm->beginRequest(fetch,stop);
+  std::string result;
+  try {
+    vm->put("__song",metadata);
+    vm->put("__quality",quality);
+    result=vm->run(lyric ? "__resolve('lyric')" : "__resolve()",true);
+  } catch (...) {
+    if (!vm->reusable()) vm.reset();
+    throw;
+  }
+  if (!vm->reusable()) vm.reset();
+  return result;
+}
 Resolved SourceSession::resolve(const std::string& metadata,const std::string& quality,
                                const Fetch& fetch,std::stop_token stop) {
   std::unique_lock lock(impl_->mutex,std::defer_lock);
@@ -366,24 +396,7 @@ Resolved SourceSession::resolve(const std::string& metadata,const std::string& q
         return {item.value.url,item.value.quality,true};
     }
   }
-  auto& vm=impl_->runtime;
-  if (!vm) {
-    auto initialized=std::make_unique<Runtime>(fetch,stop,15);
-    initialized->load(impl_->script);
-    initialized->prepare();
-    vm=std::move(initialized);
-  }
-  vm->beginRequest(fetch,stop);
-  std::string result;
-  try {
-    vm->put("__song",metadata);
-    vm->put("__quality",quality);
-    result=vm->run("__resolve()",true);
-  } catch (...) {
-    if (!vm->reusable()) vm.reset();
-    throw;
-  }
-  if (!vm->reusable()) vm.reset();
+  auto result=invoke(metadata,quality,fetch,stop,false);
   auto sep=result.find('\n');
   if (sep==std::string::npos || sep>24) throw std::runtime_error("音源返回格式不正确");
   auto url=result.substr(sep+1);

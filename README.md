@@ -1,6 +1,87 @@
-> **Windows 11 x64 原生轻量版 · UI v4**　[构建和使用](native-desktop/README.md) · [改进记录与路线](docs/native-roadmap.md) · [验收记录](docs/native-validation.md) · [内存实测](docs/performance-baseline.md)
->
-> 原生播放器使用 C++20、Win32 和 WASAPI。下方的 Electron 徽章、下载链接和平台说明属于保留的原版工程。原生程序请从本仓库的 [Windows 构建](https://github.com/Ruo-Huang/lx-music-desktop-light/actions/workflows/native-build.yml) 获取。
+# 洛雪音乐轻量版 · LX Music Native
+
+**Windows 11 x64 · C++20 · Win32 · WASAPI**
+
+这是洛雪音乐桌面版的 Windows 原生重构分支。主窗口、播放、歌单和下载都在一个原生进程中运行。启动和构建原生版无需 Electron、Chromium、WebView 或 Node.js。脚本音源由进程内的 QuickJS-ng 按需加载。
+
+[快速上手](#快速上手) · [总体架构](#总体架构) · [实现路径](#实现路径) · [本地构建](#本地构建) · [稳定性检查](docs/native-stability.md) · [原生使用手册](native-desktop/README.md) · [原版 README](#原版洛雪音乐桌面版-readme)
+
+![原生版设置页面，左侧为四个主入口和六组设置，底部为常驻播放栏](docs/images/native-settings-v5.png)
+
+## 快速上手
+
+1. 在 [Windows 原生构建记录](https://github.com/Ruo-Huang/lx-music-desktop-light/actions/workflows/native-build.yml) 中选择需要的提交，下载对应的 `lx-music-native-windows-<提交号>`，解压并[校验 SHA-256](docs/native-validation.md#核对云端构建)。开发中的改动可以按下文直接构建。
+2. 启动 `lx-music-native-win64.exe`，在「我的列表」添加音频、文件夹或导入 LXMC 歌单。首次运行会在 `%LOCALAPPDATA%\LX Music Native\playlists.db` 建立独立的原生库。
+3. 双击歌曲播放。底栏可拖动进度、调整音量和选择五种播放模式。点封面或歌名打开同步歌词详情，点「词」打开桌面歌词。
+4. 「在线搜索」可查单曲和公开歌单。在线播放和下载需在「设置 → 音源设置」导入可信且有权使用的 LX 脚本。脚本可以访问网络，副本以明文保存在当前库中。请勿分享包含个人配置的数据库。
+
+想独立试用时，先退出其他原生实例，在可写目录运行 `.\lx-music-native-win64.exe --library .\demo.db`。歌单导入生成副本，移出歌曲不会删除音频文件。原版的整库设置、收藏和下载历史仍需单独核对，迁移前请[保留原库备份](docs/database-compatibility.md)。
+
+## 这一版有什么变化
+
+| 入口 | 主要操作 |
+|---|---|
+| 基本设置 | 七档窗口尺寸、六档字号、系统字体、全屏启动、关闭到托盘、弹出动画和定时暂停。封面与歌词可分别关闭联网。 |
+| 播放设置 | 自动播放、记忆进度、播放防休眠、设备改变暂停、出错切歌、随机播放记录、音质和任务栏进度。 |
+| 播放详情页 | 当前行放大、延迟滚动、左中右对齐、拖动歌词跳转。支持翻译、罗马音、繁体和 LX 逐字高亮。 |
+| 桌面歌词 | 拖动和锁定、置顶、全屏隐藏、暂停或悬停时淡化、限制主屏、分类型加粗和当前歌词进度。 |
+| 下载设置 | 1–6 个并发任务、同名跳过或加序号、按列表分目录、三种命名、可选换源、嵌入封面与歌词、另存 UTF-8 或 GBK 歌词。 |
+| 快捷键设置 | 软件内和全局快捷键分别启用、录入和清除。支持播放、切歌、快进快退、音量、收藏、搜索、窗口和退出。 |
+
+功能边界及尚待实机验证的内容见[功能矩阵](docs/feature-matrix.md)和[验收记录](docs/native-validation.md)。原版侧栏中的数据同步、开放 API 和自动更新仍在[后续路线](docs/native-roadmap.md)中。
+
+## 总体架构
+
+```text
+Win32 消息循环、GDI / GDI+ 绘制、设置与歌词窗口
+ ├─ 播放顺序、筛选、排序与去重 ── SQLite 原生库 ── LXMC / JSON
+ ├─ 本地播放线程 ── WAV / dr_flac / Media Foundation ── WASAPI
+ ├─ 在线目录与音源 ── QuickJS-ng + WinHTTP ── Media Foundation 在线流
+ └─ 后台任务 ── 封面与歌词、下载队列、TagLib 标签写入
+```
+
+| 职责 | 代码入口 | 工作方式 |
+|---|---|---|
+| 交互和系统集成 | [主窗口](native-desktop/src/platform/windows/win32_app.cpp) · [设置视图](native-desktop/src/platform/windows/settings_view.cpp) · [桌面功能](native-desktop/src/platform/windows/windows_shell.cpp) | 主线程处理消息和数据库写入，列表按可见行绘制。取消或过期的后台查询不会替换当前歌曲。 |
+| 歌单与偏好 | [播放队列](native-desktop/src/core/playlist.cpp) · [存储](native-desktop/src/storage/playlist_store.cpp) · [设置定义](native-desktop/src/platform/windows/preferences.h) | 以独立库保存歌单顺序、偏好和下载记录。导出歌单不携带脚本。 |
+| 本地音频 | [播放线程](native-desktop/src/audio/wav_player.cpp) · [设备输出](native-desktop/src/audio/wasapi_output.cpp) | 按设备缓冲的剩余空间写入交错浮点帧。用已写帧减去设备排队帧计算进度，等待尾帧播完再切歌。 |
+| 在线音频 | [脚本会话](native-desktop/src/online/runtime.cpp) · [网络传输](native-desktop/src/online/transport.cpp) · [流播放](native-desktop/src/audio/stream_player.cpp) | 搜索结果保留 LX 元数据。使用音源时复用会话，临时播放地址只缓存在内存。 |
+| 歌词与下载 | [歌词格式](native-desktop/src/platform/windows/lyrics.cpp) · [下载队列](native-desktop/src/platform/windows/download_queue.cpp) | 一份时间轴驱动底栏、详情和桌面歌词。下载分块写临时文件，完成标签处理后再发布到目标路径。 |
+
+## 实现路径
+
+1. **先迁移数据和窗口。** 保留原版 `src/` 作为接口与格式对照，在 `native-desktop/` 建立独立的 CMake 构建目标，用 Win32 接管窗口、托盘、快捷键和任务栏。
+2. **分开本地与在线路径。** 本地音频交给独立播放线程，在线流异步打开。用 QuickJS-ng 实现所需的 LX 脚本接口，网络请求由 WinHTTP 处理。
+3. **消除整曲 PCM 缓冲。** PCM WAV 和 FLAC 每块最多 4,096 帧，MP3 等格式逐个读取 Media Foundation 样本。共享模式 WASAPI 处理重采样。FLAC 使用帧索引精确跳转。
+4. **按功能回归。** 用隔离库验证 LXMC 往返、设置持久化、下载和歌词。用屏幕外窗口、静音音频及本机回环流检查交互和播放。
+
+### 内存实测
+
+Windows 11 x64 Release，隐藏窗口播放静音 WAV，启动后约 5 秒采样。下表为三个独立进程的中位数，单位 MiB。
+
+| 音频长度 | v4 私有字节 | v5 私有字节 | v4 工作集 | v5 工作集 |
+|---|---:|---:|---:|---:|
+| 15 秒 | 9.09 | 3.39 | 26.77 | 19.23 |
+| 180 秒 | 69.64 | 3.39 | 87.19 | 19.23 |
+
+这次测试中，曲长增加 165 秒后，私有内存的中位数保持在 3.39 MiB。对照组为原生 v4。两组均跳过常规封面与歌词查询，尚无同机 Electron 进程树对照。详见[性能报告和复测命令](docs/performance-baseline.md)。
+
+## 本地构建
+
+在 Windows 11 x64 上准备 CMake 3.22+、MinGW-w64 和静态 zlib。首次配置会拉取并校验固定版本的 QuickJS-ng、dr_flac、TagLib 和 utf8cpp。离线构建及分发许可见[原生手册](native-desktop/README.md#构建)。
+
+```powershell
+cmake -S . -B build/native -G "MinGW Makefiles" -DCMAKE_BUILD_TYPE=Release -DCMAKE_REQUIRE_FIND_PACKAGE_ZLIB=ON -DZLIB_USE_STATIC_LIBS=ON
+cmake --build build/native --parallel 4
+ctest --test-dir build/native --no-tests=error --output-on-failure
+.\build\native\lx-music-native-win64.exe --library .\build\native\demo.db
+```
+
+---
+
+## 原版洛雪音乐桌面版 README
+
+以下完整保留原版桌面工程的说明、许可和免责声明。下方的 Electron 构建方式、下载地址和平台列表适用于原版。
 
 <p align="center"><a href="https://github.com/lyswhut/lx-music-desktop"><img width="200" src="https://github.com/lyswhut/lx-music-desktop/blob/master/doc/images/icon.png" alt="lx-music logo"></a></p>
 
@@ -169,9 +250,3 @@
 ---
 
 若对此有疑问请 mail to: lyswhut+qq.com (请将 `+` 替换为 `@`)
-
-## C++ 原生桌面重构
-
-[原生工程](native-desktop/) 已支持本地歌单编辑和导入导出、五种播放模式、在线搜索、LX 音源、播放和下载。UI v4 将在线内容、我的列表、我的下载和设置分成四个入口，底部播放栏常驻。
-
-原生程序独立运行，无需 Electron、Chromium 或 Node.js。仓库保留原版源码以核对数据格式和接口。下一步优先降低本地长音频的播放内存，详见[功能矩阵](docs/feature-matrix.md)及[改进路线](docs/native-roadmap.md)。

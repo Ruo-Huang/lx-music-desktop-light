@@ -85,7 +85,7 @@ def measure(player, seconds):
             sample = memory(proc.pid)
             if seconds:
                 log = (Path(tmp) / "lx-music-native-test.log").read_text()
-                if "converted frames=" not in log or "playback finished" in log:
+                if not any(x in log for x in ("streaming frames=", "converted frames=")) or "playback finished" in log:
                     raise RuntimeError("No active WASAPI playback at sample time")
                 print(next(line for line in log.splitlines() if "WASAPI started" in line))
             return sample

@@ -27,6 +27,7 @@ class PlaybackOrder {
  public:
   // The caller resets the history after editing the playing list or picking a new song.
   void reset();
+  void pick(std::size_t index,std::size_t size);
   std::optional<std::size_t> next(PlayMode mode, std::size_t size,
       std::optional<std::size_t> current, Advance event);
  private:

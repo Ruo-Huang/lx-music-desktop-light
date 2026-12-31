@@ -28,6 +28,7 @@ jobs:
           New-Item -ItemType Directory -Force artifacts | Out-Null
           Copy-Item build/native/lx-music-native-win64.exe artifacts/lx-music-native-win64.exe
           Copy-Item build/native/QuickJS-LICENSE.txt artifacts/QuickJS-LICENSE.txt
+          Copy-Item build/native/TagLib-MPL.txt,build/native/utf8cpp-LICENSE.txt,build/native/dr_flac-LICENSE.txt artifacts/
           (Get-FileHash artifacts/lx-music-native-win64.exe -Algorithm SHA256).Hash | Set-Content artifacts/SHA256SUM.txt
       - name: Upload verified Windows artifact
         uses: actions/upload-artifact@v4

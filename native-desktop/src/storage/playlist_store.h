@@ -23,6 +23,7 @@ class PlaylistStore {
   std::vector<Track> tracks(const std::string& list);
   void recordDownload(const Track& song,const std::filesystem::path& file);
   std::vector<Track> downloads();
+  std::vector<Track> lastOnline();
   void forgetDownload(const std::string& id);
   std::string active();
   void select(const std::string& id);

@@ -156,8 +156,17 @@ void verifySupersededSearch() {
     std::this_thread::sleep_for(std::chrono::milliseconds(5));
     jobs.poll();
   }
+  for (int i=1;i<=128;++i) {
+    jobs.start(Jobs::Kind::Lyrics,[&,i](std::stop_token){return [&,i]{applied+=i;};},fail);
+    jobs.start(Jobs::Kind::Cover,[&](std::stop_token){return [&]{applied+=1000;};},fail);
+  }
+  jobs.cancel(Jobs::Kind::Cover);
+  for (int i=0;i<500 && jobs.busy(Jobs::Kind::Lyrics);++i) {
+    std::this_thread::sleep_for(std::chrono::milliseconds(2));
+    jobs.poll();
+  }
   jobs.shutdown();
-  check(applied==1,"stale search result reached UI");
+  check(applied==129,"stale or missing UI result after rapid switching");
 }
 
 // Optional on a desktop with audio output. The fixture serves only synthesized silence.
@@ -385,6 +394,13 @@ int main(int argc,char** argv) try {
     write(u,sink);
     canceled.request_stop();
   },canceled.get_token());});
+  reject([&]{download(result.url,dir,L"failed-tag",write,{},false,
+      [](const auto&){throw std::runtime_error("tag save failed");});});
+  std::stop_source late;
+  reject([&]{download(result.url,dir,L"late-cancel",write,late.get_token(),false,
+      [&](const auto&){late.request_stop();});});
+  for (auto& file:fs::directory_iterator(dir))
+    check(file.path()==a || file.path()==b,"failed or canceled download left staged data");
   db.exportFile(dir/"online.json",list);
   lx::storage::PlaylistStore copy(":memory:",false);
   auto saved=copy.tracks(copy.importFile(dir/"online.json"));

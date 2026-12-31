@@ -112,6 +112,13 @@ std::vector<Indices> duplicateGroups(const std::vector<Track>& tracks) {
   return result;
 }
 
+void PlaybackOrder::pick(std::size_t index,std::size_t size) {
+  if (cycle_.size()!=size || index>=size) {reset();return;}
+  auto it=std::find(cycle_.begin(),cycle_.end(),index);
+  if (it==cycle_.end()) {reset();return;}
+  if (cursor_+1<size && size_t(it-cycle_.begin())>cursor_) ++cursor_;
+  std::iter_swap(cycle_.begin()+cursor_,it);
+}
 void PlaybackOrder::reset() { cycle_.clear(); cursor_=0; }
 std::optional<std::size_t> PlaybackOrder::next(PlayMode mode,std::size_t size,
     std::optional<std::size_t> current,Advance event) {

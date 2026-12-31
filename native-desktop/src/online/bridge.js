@@ -164,7 +164,7 @@
     return sources
   }
   globalThis.__inspect = async () => (await ready()).join(', ')
-  globalThis.__resolve = async () => {
+  globalThis.__resolve = async (action='musicUrl') => {
     lastFailure=''
     const song = JSON.parse(__song)
     const source = song.source
@@ -185,6 +185,14 @@
     if (source==='kg') Object.assign(musicInfo,{hash:m.hash,albumAudioId:m.albumAudioId})
     if (source==='tx') Object.assign(musicInfo,{strMediaMid:m.strMediaMid,albumMid:m.albumMid,songId:m.id})
     if (source==='mg') Object.assign(musicInfo,{copyrightId:m.copyrightId,lrcUrl:m.lrcUrl,mrcUrl:m.mrcUrl,trcUrl:m.trcUrl})
+    if (action==='lyric') {
+      if (!capabilities[source].actions.includes(action)) return ''
+      const result=await handler.call(globalThis.lx,{source,action,info:{type,musicInfo}})
+      const fields={}
+      for (const k of ['lyric','tlyric','rlyric','lxlyric'])
+        if (typeof result?.[k]==='string' && result[k].length<=262144) fields[k]=result[k]
+      return JSON.stringify(fields)
+    }
     try {
       const result=await handler.call(globalThis.lx,{source,action:'musicUrl',info:{type,musicInfo}})
       const url=typeof result==='string' ? result : result?.url

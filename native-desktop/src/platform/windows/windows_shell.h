@@ -3,6 +3,32 @@
 #include <windows.h>
 #include <shellapi.h>
 #include <shobjidl.h>
-#include <string>
-namespace lx::platform { class WindowsShell { public: bool initialize(HWND main); void shutdown(); void toggleLyrics(); bool lyricsVisible() const { return lyrics_ && IsWindowVisible(lyrics_); } void setLyrics(const std::wstring& text); void setTaskbarProgress(unsigned long long completed,unsigned long long total,bool paused); private: HWND main_{nullptr}; HWND lyrics_{nullptr}; NOTIFYICONDATAW tray_{}; ITaskbarList3* taskbar_{nullptr}; std::wstring lyricsText_{L"暂无歌词"}; static LRESULT CALLBACK lyricsProc(HWND,UINT,WPARAM,LPARAM); }; }
+#include "preferences.h"
+
+namespace lx::platform {
+class WindowsShell {
+ public:
+  bool initialize(HWND main);
+  void shutdown();
+  bool canHide() const {return trayAdded_;}
+  bool lyricsVisible() const {return prefs_[P::Desktop];}
+  void apply(const Preferences&);
+  void update(bool paused);
+  void setLyrics(const std::wstring&,const std::wstring& extra={},size_t sung=0,bool words=false);
+  void setTaskbarProgress(uint64_t completed,uint64_t total,bool paused,double line=-1);
+ private:
+  HWND main_{},lyrics_{};
+  bool trayAdded_{},positioned_{},words_{};
+  NOTIFYICONDATAW tray_{};
+  ITaskbarList3* taskbar_{};
+  Preferences prefs_;
+  std::wstring text_{L"暂无歌词"},extra_;
+  size_t sung_{};
+  int alpha_{};
+  ULONGLONG lastTop_{};
+  void constrain(RECT& rect);
+  void paint();
+  static LRESULT CALLBACK lyricsProc(HWND,UINT,WPARAM,LPARAM);
+};
+}
 #endif

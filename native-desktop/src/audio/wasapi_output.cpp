@@ -3,67 +3,101 @@
 #include <windows.h>
 #include <mmdeviceapi.h>
 #include <audioclient.h>
-#include <cstring>
+#include <wrl/client.h>
+#include <stdexcept>
+#include <algorithm>
 
-#endif
 namespace lx::audio {
-WasapiOutput::~WasapiOutput(){stop();}
-bool WasapiOutput::initialize(std::uint32_t sampleRate,std::uint16_t channels,std::uint16_t bitsPerSample){
-  errorCode_=0; (void)sampleRate; (void)channels; (void)bitsPerSample;
-#ifndef _WIN32
-  (void)sampleRate; (void)channels; (void)bitsPerSample;
-#endif
-#ifdef _WIN32
- // The owning UI thread initializes COM once for the lifetime of the player and file dialogs.
- IMMDeviceEnumerator* e=nullptr; HRESULT hr=CoCreateInstance(__uuidof(MMDeviceEnumerator),nullptr,CLSCTX_ALL,__uuidof(IMMDeviceEnumerator),(void**)&e); if(FAILED(hr)){errorCode_=static_cast<std::uint32_t>(hr); return false;}
- IMMDevice* d=nullptr; hr=e->GetDefaultAudioEndpoint(eRender,eConsole,&d); e->Release(); if(FAILED(hr)) return false;
- IAudioClient* c=nullptr; hr=d->Activate(__uuidof(IAudioClient),CLSCTX_ALL,nullptr,(void**)&c); d->Release(); if(FAILED(hr)) return false;
- WAVEFORMATEX* mix=nullptr; hr=c->GetMixFormat(&mix); if(FAILED(hr)||!mix){errorCode_=static_cast<std::uint32_t>(hr); c->Release();return false;} sampleRate_=mix->nSamplesPerSec; channels_=mix->nChannels; bitsPerSample_=mix->wBitsPerSample; hr=c->Initialize(AUDCLNT_SHAREMODE_SHARED,0,10000000,0,mix,nullptr); CoTaskMemFree(mix); if(FAILED(hr)){errorCode_=static_cast<std::uint32_t>(hr); c->Release();return false;}
- IAudioRenderClient* r=nullptr; c->GetService(__uuidof(IAudioRenderClient),(void**)&r); c->GetBufferSize(&bufferFrames_); client_=c; render_=r; ready_=r!=nullptr; if(!ready_){errorCode_=static_cast<std::uint32_t>(E_FAIL);return false;} HRESULT startHr=c->Start(); if(FAILED(startHr)){errorCode_=static_cast<std::uint32_t>(startHr);ready_=false;} return ready_;
-#else
- return false;
-#endif
+using Microsoft::WRL::ComPtr;
+namespace {
+void check(HRESULT hr) {
+  if (FAILED(hr)) throw std::runtime_error("WASAPI 设备不可用 ("+std::to_string(hr)+")");
 }
-void WasapiOutput::reset(){
-#ifdef _WIN32
- if(client_){auto* c=static_cast<IAudioClient*>(client_);c->Stop();c->Reset();c->Start();}
-#endif
-}
-void WasapiOutput::setVolume(float volume){
-#ifdef _WIN32
- if(client_){ISimpleAudioVolume* v=nullptr;if(SUCCEEDED(static_cast<IAudioClient*>(client_)->GetService(__uuidof(ISimpleAudioVolume),(void**)&v))){v->SetMasterVolume(volume,nullptr);v->Release();}}
-#else
- (void)volume;
-#endif
-}std::uint32_t WasapiOutput::write(const std::uint8_t* bytes,std::uint32_t frames,std::uint32_t bytesPerFrame){
-#ifdef _WIN32
- if(!ready_||!bytes)return 0; auto* c=static_cast<IAudioClient*>(client_); auto* r=static_cast<IAudioRenderClient*>(render_); UINT32 padding=0; if(FAILED(c->GetCurrentPadding(&padding)))return 0; UINT32 available=bufferFrames_-padding; UINT32 count=frames<available?frames:available; if(!count)return 0; BYTE* dst=nullptr; if(FAILED(r->GetBuffer(count,&dst)))return 0; std::memcpy(dst,bytes,count*bytesPerFrame); r->ReleaseBuffer(count,0); return count;
-#else
- (void)bytes;(void)frames;(void)bytesPerFrame;return 0;
-#endif
-}
-std::uint32_t WasapiOutput::queuedFrames() const {
-#ifdef _WIN32
-  UINT32 frames=0;
-  if (client_ && SUCCEEDED(static_cast<IAudioClient*>(client_)->GetCurrentPadding(&frames))) return frames;
-#endif
-  return 0;
-}
-void WasapiOutput::stop(){
-#ifdef _WIN32
- if(client_)static_cast<IAudioClient*>(client_)->Stop(); if(render_)static_cast<IAudioRenderClient*>(render_)->Release(); if(client_)static_cast<IAudioClient*>(client_)->Release(); client_=nullptr;render_=nullptr;ready_=false;bufferFrames_=0;sampleRate_=0;channels_=0;bitsPerSample_=0;
-#else
- ready_=false;
-#endif
+ComPtr<IMMDevice> device() {
+  ComPtr<IMMDeviceEnumerator> devices;
+  check(CoCreateInstance(__uuidof(MMDeviceEnumerator),nullptr,CLSCTX_ALL,IID_PPV_ARGS(&devices)));
+  ComPtr<IMMDevice> endpoint;
+  check(devices->GetDefaultAudioEndpoint(eRender,eConsole,&endpoint));
+  return endpoint;
 }
 }
-
-
-
-
-
-
-
-
-
-
+std::wstring defaultDeviceId() {
+  LPWSTR name{};
+  try {check(device()->GetId(&name));} catch (...) {return {};}
+  std::wstring value=name;
+  CoTaskMemFree(name);
+  return value;
+}
+WasapiOutput::~WasapiOutput() {
+  auto client=static_cast<IAudioClient*>(client_);
+  if (client) client->Stop();
+  if (render_) static_cast<IAudioRenderClient*>(render_)->Release();
+  if (client) client->Release();
+}
+void WasapiOutput::initialize(unsigned rate,bool maxChannels) {
+  IAudioClient* client{};
+  check(device()->Activate(__uuidof(IAudioClient),CLSCTX_ALL,nullptr,reinterpret_cast<void**>(&client)));
+  client_=client;
+  WAVEFORMATEX* mix{};
+  check(client->GetMixFormat(&mix));
+  mixRate_=mix->nSamplesPerSec;
+  channels_=maxChannels ? mix->nChannels : std::min<unsigned>(mix->nChannels,2);
+  WAVEFORMATEXTENSIBLE format{};
+  if (channels_>2 && mix->wFormatTag==WAVE_FORMAT_EXTENSIBLE)
+    format=*reinterpret_cast<WAVEFORMATEXTENSIBLE*>(mix);
+  CoTaskMemFree(mix);
+  if (!channels_ || channels_>32) throw std::runtime_error("设备声道数异常");
+  auto& f=format.Format;
+  if (channels_<=2) f.wFormatTag=WAVE_FORMAT_IEEE_FLOAT;
+  else {
+    f.wFormatTag=WAVE_FORMAT_EXTENSIBLE;
+    f.cbSize=22;
+    format.Samples.wValidBitsPerSample=32;
+    format.SubFormat={3,0,0x10,{0x80,0,0,0xaa,0,0x38,0x9b,0x71}};
+  }
+  f.nChannels=channels_;
+  f.nSamplesPerSec=rate;
+  f.wBitsPerSample=32;
+  f.nBlockAlign=4*channels_;
+  f.nAvgBytesPerSec=rate*f.nBlockAlign;
+  // WASAPI resamples the bounded shared buffer. Padding and clock remain in source frames.
+  check(client->Initialize(AUDCLNT_SHAREMODE_SHARED,
+      AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM|AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY,
+      1200000,0,&f,nullptr));
+  check(client->GetService(__uuidof(IAudioRenderClient),&render_));
+  check(client->GetBufferSize(&capacity_));
+  check(client->Start());
+}
+void WasapiOutput::pause(bool paused) {
+  auto client=static_cast<IAudioClient*>(client_);
+  check(paused ? client->Stop() : client->Start());
+}
+void WasapiOutput::reset(bool paused) {
+  if (!paused) pause(true);
+  check(static_cast<IAudioClient*>(client_)->Reset());
+  if (!paused) pause(false);
+}
+unsigned WasapiOutput::queuedFrames() const {
+  UINT32 queued{};
+  check(static_cast<IAudioClient*>(client_)->GetCurrentPadding(&queued));
+  return queued;
+}
+unsigned WasapiOutput::write(const float* input,unsigned frames,unsigned channels,float gain) {
+  auto count=std::min(frames,capacity_-queuedFrames());
+  if (!count) return 0;
+  BYTE* dst{};
+  auto render=static_cast<IAudioRenderClient*>(render_);
+  check(render->GetBuffer(count,&dst));
+  auto out=reinterpret_cast<float*>(dst);
+  for (unsigned i=0;i<count;++i,input+=channels) {
+    if (channels_==1 && channels>=2) *out++=(input[0]+input[1])*0.5f*gain;
+    else for (unsigned c=0;c<channels_;++c) {
+      float sample=c<channels ? input[c] : (channels==1 && c==1 ? input[0] : 0.f);
+      *out++=sample*gain;
+    }
+  }
+  check(render->ReleaseBuffer(count,0));
+  return count;
+}
+}
+#endif

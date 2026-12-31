@@ -59,14 +59,70 @@ static void verifyPlayback() {
   }
   require(g_lyrics.size()==2 && g_lyrics.front().first==0 && textOf(controls[Status])==L"本地歌词同步测试","local LRC");
   require(bool(cover),"local cover");
+  auto bytes=encodeCover(cover);
+  require(bytes.size()>8 && bytes.substr(1,3)=="PNG","encode download cover");
   require(player.positionFrames()>0 && clockLabel.find(L"00:06")!=std::wstring::npos,"WASAPI and clock");
   command(Play,BN_CLICKED);
   require(player.paused(),"pause");
   snapshot(L"playing.png");
+  command(Status,BN_CLICKED);
+  require(details && !IsWindowVisible(controls[Songs]),"open playback details");
+  changeSetting(P::Drag,1);
+  changeSetting(P::Align,0);
+  auto mid=layout.footer/2;
+  SendMessageW(mainWindow,WM_LBUTTONDOWN,MK_LBUTTON,MAKELPARAM(400,mid));
+  SendMessageW(mainWindow,WM_MOUSEMOVE,MK_LBUTTON,MAKELPARAM(400,mid-lyricGap));
+  SendMessageW(mainWindow,WM_LBUTTONUP,0,MAKELPARAM(400,mid-lyricGap));
+  Sleep(120);tick();
+  require(player.paused() && player.positionFrames()==2*player.sampleRate(),"seek from dragged line");
+  snapshot(L"details.png");
+  command(Status,BN_CLICKED);
+  require(!details && IsWindowVisible(controls[Songs]),"close playback details");
+  runAction(Action::Toggle);
+  settings.deadline=GetTickCount64()-1;
+  tick();
+  require(player.paused() && !settings.deadline,"sleep timer");
+  changeSetting(P::Resume,1);
+  remember();
+  require(library->option("player.last").ends_with("|2"),"remember position");
   openFlyout(Mode);
   snapshot(L"preview.png");
   hideFlyout();
   resetPlayer();
+}
+static void stressPlayback() {
+  auto song=songs.front();
+  auto cycle=[&](int count) {
+    for (int i=0;i<count;++i) {
+      playTrack(song,activeList);
+      require(player.sampleRate() && !player.failed(),"rapid start");
+      for (int n=0;n<40;++n) {
+        player.setPaused(n%2==0);
+        player.seekFraction((n%9)/10.);
+      }
+      prefs[P::FontSize]=i%6;
+      changeFonts();
+      RedrawWindow(mainWindow,nullptr,nullptr,RDW_INVALIDATE|RDW_UPDATENOW|RDW_ALLCHILDREN);
+      require(!player.failed(),"rapid pause/seek");
+    }
+    for (int i=0;i<100 && (!cover || g_lyrics.empty() || !player.positionFrames());++i) {
+      Sleep(10);tick();
+    }
+    require(cover && g_lyrics.size()==2 && player.positionFrames() && !player.failed(),"final track");
+    resetPlayer();
+    jobs.shutdown();
+    Sleep(100);
+  };
+  auto handles=[] { DWORD value{};require(GetProcessHandleCount(GetCurrentProcess(),&value),"handle count");return value; };
+  auto gdi=[] { return GetGuiResources(GetCurrentProcess(),GR_GDIOBJECTS); };
+  cycle(12);
+  auto h=handles(),g=gdi();
+  for (int i=1;i<=5;++i) {
+    cycle(20);
+    auto hh=handles(),gg=gdi();
+    std::cout<<i*20<<" switches: handles "<<h<<" -> "<<hh<<", GDI "<<g<<" -> "<<gg<<std::endl;
+    require(hh<=h+12 && gg<=g+4,"resource growth");
+  }
 }
 int main(int argc,char** argv) try {
   SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
@@ -103,6 +159,7 @@ int main(int argc,char** argv) try {
   mainWindow=CreateWindowExW(WS_EX_TOOLWINDOW,wc.lpszClassName,L"LX Native UI Check",WS_POPUP|WS_CLIPCHILDREN,
       -4000,-3000,1100,676,nullptr,nullptr,wc.hInstance,nullptr);
   require(mainWindow!=nullptr,"create window");
+  prefs.load(*library);
   createControls();
   ShowWindow(mainWindow,SW_SHOWNOACTIVATE);
   require(!netCover && !netLyrics,"settings restore");
@@ -146,9 +203,56 @@ int main(int argc,char** argv) try {
   command(SettingsTab,BN_CLICKED);
   require(page==Page::Settings && fly==ControlCount && !IsWindowVisible(controls[Songs]),"settings");
   resetPlayer();
-  command(CoverSetting,BN_CLICKED);
+  changeSetting(P::NetCover,1);
   require(netCover && !netLyrics,"network switches");
   snapshot(L"settings.png");
+  auto click=[](int x,int y) {
+    SendMessageW(settings.window,WM_LBUTTONUP,0,MAKELPARAM(px(x),px(y)));
+    UpdateWindow(settings.window);
+  };
+  click(44,70);
+  require(settings.section==int(Section::Player),"playback settings page");
+  click(266,80);
+  require(prefs[P::AutoPlay] && library->option("player.auto")=="1","click and save");
+  click(266,80);
+  snapshot(L"player-settings.png");
+  click(44,211);
+  require(settings.section==int(Section::Download),"download settings page");
+  snapshot(L"download-settings.png");
+  SendMessageW(settings.window,WM_MOUSEWHEEL,MAKEWPARAM(0,-1200),0);
+  UpdateWindow(settings.window);
+  snapshot(L"embed-settings.png");
+  click(44,250);
+  require(settings.section==int(Section::Keys),"key settings page");
+  snapshot(L"key-settings.png");
+  // Disable the real global registrations before exercising the capture path.
+  changeSetting(P::GlobalKeys,0);
+  SendMessageW(mainWindow,captureKey,int(Action::Rewind),0);
+  MSG key{};
+  key.message=WM_KEYDOWN;
+  key.wParam=VK_F9;
+  key.hwnd=settings.window;
+  require(keyDown(key) && prefs.keys[int(Action::Rewind)]==VK_F9 &&
+          library->option("local.rewind")==std::to_string(VK_F9),"assign key");
+  SendMessageW(mainWindow,captureKey,int(Action::Rewind),0);
+  key.wParam=VK_DELETE;
+  require(keyDown(key) && !prefs.keys[int(Action::Rewind)],"clear key");
+  changeSetting(P::LocalKeys,0);
+  key.wParam=VK_F5;
+  require(!keyDown(key),"disable local key");
+  changeSetting(P::LocalKeys,1);
+  settings.select(int(Section::Desktop));
+  snapshot(L"desktop-settings.png");
+  settings.select(int(Section::Detail));
+  snapshot(L"detail-settings.png");
+  int v=int(volume()*100);
+  runAction(Action::Louder);
+  require(int(volume()*100)==v+5,"volume action");
+  runAction(Action::Mute);
+  require(volume()==0,"mute");
+  runAction(Action::Mute);
+  require(int(volume()*100)==v+5,"unmute");
+  settings.select(0);
   library->recordDownload(songs[1],fs::current_path()/"window-sample.wav");
   command(DownloadsTab,BN_CLICKED);
   require(page==Page::Downloads && !onlineView,"downloads");
@@ -167,6 +271,32 @@ int main(int argc,char** argv) try {
   snapshot(L"small.png");
   SetWindowPos(mainWindow,nullptr,-4000,-3000,1100,676,SWP_NOACTIVATE|SWP_NOZORDER);
   verifyPlayback();
+  auto wav=fs::current_path()/"window-sample.wav";
+  library->addFiles(activeList,{wav});
+  reloadTracks();
+  changeSetting(P::NetCover,0);
+  changeSetting(P::NetLyrics,0);
+  changeSetting(P::AutoPlay,0);
+  if (argc>1 && std::string(argv[1])=="--stress") stressPlayback();
+  library->setOption("player.last",activeList+"|"+songs.front().id+"|3");
+  restorePlayback();
+  require(current && pendingSeek==3 && !player.sampleRate(),"restore without autoplay");
+  playOrPause();
+  Sleep(260);tick();
+  require(player.positionFrames()>=3*player.sampleRate(),"resume from saved position");
+  resetPlayer();
+  changeSetting(P::AutoPlay,1);
+  restorePlayback();
+  Sleep(260);tick();
+  require(current && player.positionFrames()>0,"autoplay");
+  resetPlayer();
+  playMode=PlayMode::ListLoop;
+  songs.insert(songs.begin(),Track{"missing","missing","","","","nonexistent.wav",""});
+  playDisplayed(songs.front());
+  require(skipAt!=0,"delayed skip on error");
+  skipAt=GetTickCount64()-1;tick();
+  require(current && current->id!=songs.front().id && player.sampleRate(),"advance after error");
+  resetPlayer();
   jobs.shutdown();
   DestroyWindow(mainWindow);
   library.reset();

@@ -34,12 +34,14 @@ class SourceSession {
   explicit SourceSession(Script script);
   ~SourceSession();
   void clearCache();
+  std::string lyrics(const std::string& metadata,const Fetch&,std::stop_token);
   Resolved resolvePlayback(const std::string& metadata,const std::string& quality,
                            const Fetch& fetch,std::stop_token stop,
                            const std::function<void(int)>& countdown);
   Resolved resolve(const std::string& metadata,const std::string& quality,
                    const Fetch& fetch,std::stop_token stop={});
  private:
+  std::string invoke(const std::string&,const std::string&,const Fetch&,std::stop_token,bool);
   struct Impl;
   std::unique_ptr<Impl> impl_;
 };
@@ -50,6 +52,9 @@ void validateUrl(const std::string& url);
 void validateStream(const std::string& url);
 Response request(const Request& req,std::stop_token stop={});
 void transfer(const std::string& url,const Sink& sink,std::stop_token stop={});
+std::wstring safeComponent(std::wstring value);
+using BeforePublish=std::function<void(const std::filesystem::path&)>;
 std::filesystem::path download(const std::string& url, const std::filesystem::path& directory,
-                              std::wstring name,const Transfer& read,std::stop_token stop={});
+                              std::wstring name,const Transfer& read,std::stop_token stop={},
+                              bool skipExists=false,const BeforePublish& prepare={});
 }

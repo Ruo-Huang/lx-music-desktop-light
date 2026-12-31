@@ -1,8 +1,25 @@
 #pragma once
 #include <cstdint>
 #include <filesystem>
+#include <fstream>
 #include <vector>
+
 namespace lx::audio {
-struct PcmBuffer { std::vector<std::uint8_t> bytes; std::uint32_t sampleRate{0}; std::uint16_t channels{0}; std::uint16_t bitsPerSample{0}; std::uint32_t frameCount{0}; };
-class WavDecoder { public: static bool decode(const std::filesystem::path& path, PcmBuffer& output, std::string* error=nullptr); };
+// Interleaved float frames. A decoder owns only the current block.
+struct AudioBlock {
+  std::vector<float> samples;
+  unsigned rate{}, channels{};
+  uint64_t frames{};
+};
+class WavDecoder {
+ public:
+  bool open(const std::filesystem::path&, AudioBlock&);
+  bool seek(uint64_t frame);
+  bool read(AudioBlock&);
+ private:
+  std::ifstream file_;
+  uint64_t start_{}, remaining_{}, size_{};
+  unsigned stride_{}, width_{};
+  std::vector<unsigned char> bytes_;
+};
 }

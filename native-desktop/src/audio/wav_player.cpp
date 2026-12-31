@@ -1,54 +1,109 @@
 #include "wav_player.h"
-#include "media_decoder.h"
-#include <fstream>
-#include <algorithm>
-#include <cctype>
 #ifdef _WIN32
+#include "media_decoder.h"
+#include "wasapi_output.h"
 #include <windows.h>
 #include <objbase.h>
-#endif
+#include <fstream>
+#include <algorithm>
+
 namespace lx::audio {
-namespace { PcmBuffer convertToDevice(const PcmBuffer& src,std::uint32_t rate,std::uint16_t channels,std::uint16_t bits){PcmBuffer out;out.sampleRate=rate;out.channels=channels;out.bitsPerSample=bits;if((src.bitsPerSample!=16&&src.bitsPerSample!=32)||bits!=32)return src;const auto frames=src.frameCount;out.frameCount=static_cast<std::uint32_t>((static_cast<std::uint64_t>(frames)*rate+src.sampleRate/2)/src.sampleRate);out.bytes.resize(static_cast<std::size_t>(out.frameCount)*channels*4);for(std::uint32_t i=0;i<out.frameCount;++i){auto si=std::min<std::uint32_t>(static_cast<std::uint32_t>(static_cast<double>(i)*src.sampleRate/rate),frames-1);float l=0.0f,r=0.0f;if(src.bitsPerSample==16){const auto* in=reinterpret_cast<const std::int16_t*>(src.bytes.data())+si*src.channels;l=in[0]/32768.0f;r=src.channels>1?in[1]/32768.0f:l;}else{const auto* in=reinterpret_cast<const float*>(src.bytes.data())+si*src.channels;l=in[0];r=src.channels>1?in[1]:l;}auto* dst=reinterpret_cast<float*>(out.bytes.data())+static_cast<std::size_t>(i)*channels;for(std::uint16_t c=0;c<channels;++c)dst[c]=(c&1)?r:l;}return out;} }
 WavPlayer::~WavPlayer(){stop();}
-bool WavPlayer::start(const std::filesystem::path& path,std::string* error,const std::filesystem::path& logPath){stop();paused_=false;positionFrames_=0;seekFrame_=UINT32_MAX;logPath_=logPath;PcmBuffer b;auto ext=path.extension().string();std::transform(ext.begin(),ext.end(),ext.begin(),[](unsigned char c){return static_cast<char>(std::tolower(c));});bool ok=(ext==".wav")?WavDecoder::decode(path,b,error):MediaDecoder::decode(path,b,error);if(!ok){log("decode failed");return false;}log("decoded frames="+std::to_string(b.frameCount));if(!output_.initialize(b.sampleRate,b.channels,b.bitsPerSample)){if(error)*error="WASAPI initialization failed";log("WASAPI initialization failed");return false;}log("WASAPI started format="+std::to_string(output_.sampleRate())+"/"+std::to_string(output_.channels())+"/"+std::to_string(output_.bitsPerSample()));b=convertToDevice(b,output_.sampleRate(),output_.channels(),output_.bitsPerSample());sampleRate_=output_.sampleRate(); totalFrames_=b.frameCount;log("converted frames="+std::to_string(b.frameCount));running_=true;thread_=std::thread(&WavPlayer::run,this,std::move(b));return true;}
-void WavPlayer::setVolume(float volume){output_.setVolume(volume);}
-void WavPlayer::seekFraction(double fraction){if(fraction<0)fraction=0;if(fraction>1)fraction=1;seekFrame_=static_cast<std::uint32_t>(fraction*totalFrames_);}
-void WavPlayer::run(PcmBuffer b) {
-  const auto com=CoInitializeEx(nullptr,COINIT_MULTITHREADED);
-  const auto frameBytes=b.channels*(b.bitsPerSample/8);
-  std::uint32_t pos=0;
-  while (running_) {
-    auto requested=seekFrame_.exchange(UINT32_MAX);
-    if (requested!=UINT32_MAX) {
-      output_.reset();
-      pos=std::min(requested,b.frameCount);
+bool WavPlayer::start(const std::filesystem::path& path,std::string* error,
+                      const std::filesystem::path& logPath,bool maxChannels,double startSeconds) {
+  stop();
+  logPath_=logPath;
+  running_=true;
+  std::promise<std::string> opened;
+  auto ready=opened.get_future();
+  thread_=std::thread([this,path,maxChannels,startSeconds,opened=std::move(opened)]() mutable {
+    auto com=CoInitializeEx(nullptr,COINIT_MULTITHREADED);
+    try {
+      if (FAILED(com)) throw std::runtime_error("COM 初始化失败");
+      run(path,maxChannels,startSeconds,opened);
+    } catch (const std::exception& e) {
+      failed_=true;
+      log(e.what());
+      if (sampleRate_==0) opened.set_value(e.what());
     }
-    // The UI advances the queue at totalFrames. Wait for the tail in WASAPI to play first.
-    auto queued=std::min(pos,output_.queuedFrames());
-    positionFrames_=pos-queued;
-    if (pos==b.frameCount && queued==0) break;
-    if (paused_ || pos==b.frameCount) { Sleep(10); continue; }
-    auto n=std::min<std::uint32_t>(1024,b.frameCount-pos);
-    auto written=output_.write(b.bytes.data()+static_cast<std::size_t>(pos)*frameBytes,n,frameBytes);
-    if (!written) Sleep(2);
-    pos+=written;
-  }
-  if (SUCCEEDED(com)) CoUninitialize();
-  log("playback finished");
-  running_=false;
+    if (SUCCEEDED(com)) CoUninitialize();
+    running_=false;
+    log("playback finished");
+  });
+  auto message=ready.get();
+  if (error) *error=message;
+  return message.empty();
 }
-void WavPlayer::log(const std::string& message){if(logPath_.empty())return;std::ofstream f(logPath_,std::ios::app);if(f)f << message << std::endl;}
+void WavPlayer::seekFraction(double fraction) {
+  if (totalFrames_) seekFrame_=static_cast<uint64_t>(std::clamp(fraction,0.,1.)*totalFrames_);
+}
+void WavPlayer::run(const std::filesystem::path& path,bool maxChannels,double seconds,
+                    std::promise<std::string>& opened) {
+  WavDecoder wav;
+  MediaDecoder media;
+  AudioBlock block;
+  bool pcm=_wcsicmp(path.extension().c_str(),L".wav")==0 && wav.open(path,block);
+  if (!pcm && !media.open(path,block)) throw std::runtime_error("无法解码此音频文件");
+  WasapiOutput output;
+  output.initialize(block.rate,maxChannels);
+  log("WASAPI started format="+std::to_string(output.mixRate())+"/"+std::to_string(output.channels())+
+      "/32 input="+std::to_string(block.rate));
+  log("streaming frames="+std::to_string(block.frames));
+  totalFrames_=block.frames;
+  if (seconds>0 && seconds*block.rate<block.frames) seekFrame_=uint64_t(seconds*block.rate);
+  sampleRate_=block.rate;
+  opened.set_value({});
+  bool paused=false,eof=false;
+  uint64_t written=0;
+  unsigned offset=0;
+  while (running_) {
+    if (auto requested=paused_.load(); paused!=requested) {
+      paused=requested;
+      output.pause(paused);
+    }
+    auto target=seekFrame_.exchange(UINT64_MAX);
+    if (target!=UINT64_MAX) {
+      output.reset(paused);
+      eof=target==block.frames;
+      if (!eof && !(pcm ? wav.seek(target) : media.seek(target)))
+        throw std::runtime_error("跳转失败");
+      written=target;
+      block.samples.clear();
+      offset=0;
+    }
+    auto queued=output.queuedFrames();
+    positionFrames_=written-std::min<uint64_t>(queued,written);
+    if (paused || (eof && queued)) { Sleep(8); continue; }
+    if (eof) {
+      if (!written) throw std::runtime_error("没有可播放的音频帧");
+      totalFrames_=written;
+      ended_=true;
+      break;
+    }
+    if (offset==block.samples.size()) {
+      if (!(pcm ? wav.read(block) : media.read(block,&running_))) {eof=true;continue;}
+      offset=0;
+    }
+    auto n=output.write(block.samples.data()+offset,(block.samples.size()-offset)/block.channels,
+                        block.channels,volume_);
+    written+=n;
+    offset+=n*block.channels;
+    if (!n) Sleep(4);
+  }
+}
+void WavPlayer::log(const std::string& message) {
+  if (!logPath_.empty()) std::ofstream(logPath_,std::ios::app)<<message<<std::endl;
+}
 void WavPlayer::stop() {
   running_=false;
   if (thread_.joinable()) thread_.join();
-  output_.stop();
   sampleRate_=0;
   totalFrames_=0;
   positionFrames_=0;
+  seekFrame_=UINT64_MAX;
+  paused_=false;
+  ended_=false;
+  failed_=false;
 }
 }
-
-
-
-
-
+#endif
