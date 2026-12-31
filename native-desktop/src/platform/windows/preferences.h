@@ -10,7 +10,7 @@ namespace lx::platform {
 enum class Section { General, Player, Detail, Desktop, Download, Keys };
 inline constexpr std::array sections{L"基本设置",L"播放设置",L"播放详情页",L"桌面歌词",L"下载设置",L"快捷键设置"};
 enum class Pref {
-  Animation, RandomEffect, Fullscreen, ToTray, Timer, Size, FontSize, Font, NetCover, NetLyrics,
+  Animation, RandomEffect, Fullscreen, ToTray, Timer, Size, FontSize, Font, NetCover, NetLyrics, LogDirectory, LogHistory, LogDuration,
   AutoPlay, Awake, Resume, ClearPlayed, Translation, Roman, Swap, SkipErrors, Traditional,
   Karaoke, Progress, Channels, PauseDevice, Quality,
   Zoom, Delay, Drag, Align,
@@ -38,6 +38,9 @@ inline const Entry preferences[]{
   {"ui.font",L"字体"},
   {"network.cover",L"联网搜索专辑封面",1},
   {"network.lyrics",L"联网搜索歌词",1},
+  {"log.path",L"播放日志目录"},
+  {"log.history",L"记录播放历史（时间和歌名）"},
+  {"log.duration",L"记录实际播放时长（不含暂停和跳过的时间）"},
   {"player.auto",L"启动软件后自动播放音乐"},
   {"player.awake",L"播放歌曲时阻止电脑休眠",1},
   {"player.resume",L"记住播放进度"},
@@ -119,7 +122,8 @@ inline std::string keyName(int idx) {
 struct Preferences {
   std::array<int,int(P::Count)> values{};
   std::array<int,2*int(Action::Count)> keys{};
-  std::wstring font,dir;
+  std::wstring font,dir,logDir;
+  std::filesystem::path logDirectory() const;
   int& operator[](P id){return values[int(id)];}
   int operator[](P id) const {return values[int(id)];}
   Preferences() {

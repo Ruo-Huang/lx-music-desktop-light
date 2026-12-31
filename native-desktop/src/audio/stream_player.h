@@ -20,9 +20,12 @@ class StreamPlayer {
   void setPaused(bool pause);
   void setVolume(float volume);
   void seekFraction(double position);
+  std::uint64_t playedMs();
   std::uint32_t positionMs() const;
   std::uint32_t durationMs() const;
  private:
+  std::uint64_t played_{},lastTick_{};
+  std::uint32_t lastPosition_{};
   struct Events;
   Events* events_=nullptr;
   IMFPMediaPlayer* player_=nullptr;

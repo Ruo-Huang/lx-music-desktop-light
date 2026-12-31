@@ -21,7 +21,7 @@
 
 | 入口 | 主要操作 |
 |---|---|
-| 基本设置 | 七档窗口尺寸、六档字号、系统字体、全屏启动、关闭到托盘、弹出动画和定时暂停。封面与歌词可分别关闭联网。 |
+| 基本设置 | 七档窗口尺寸、六档字号、系统字体、全屏启动、关闭到托盘、弹出动画和定时暂停。封面与歌词可分别关闭联网。可选[播放日志](native-desktop/README.md#播放日志)，目录、历史与时长可分别设置。 |
 | 播放设置 | 自动播放、记忆进度、播放防休眠、设备改变暂停、出错切歌、随机播放记录、音质和任务栏进度。 |
 | 播放详情页 | 当前行放大、延迟滚动、左中右对齐、拖动歌词跳转。支持翻译、罗马音、繁体和 LX 逐字高亮。 |
 | 桌面歌词 | 拖动和锁定、置顶、全屏隐藏、暂停或悬停时淡化、限制主屏、分类型加粗和当前歌词进度。 |
@@ -43,6 +43,7 @@ Win32 消息循环、GDI / GDI+ 绘制、设置与歌词窗口
 | 职责 | 代码入口 | 工作方式 |
 |---|---|---|
 | 交互和系统集成 | [主窗口](native-desktop/src/platform/windows/win32_app.cpp) · [设置视图](native-desktop/src/platform/windows/settings_view.cpp) · [桌面功能](native-desktop/src/platform/windows/windows_shell.cpp) | 主线程处理消息和数据库写入，列表按可见行绘制。取消或过期的后台查询不会替换当前歌曲。 |
+| 本地播放日志 | [记录与异步写入](native-desktop/src/platform/windows/playback_log.cpp) | 按实际播放进度统计，两个开关默认关闭。后台线程按顺序追加 UTF-8 文本。 |
 | 歌单与偏好 | [播放队列](native-desktop/src/core/playlist.cpp) · [存储](native-desktop/src/storage/playlist_store.cpp) · [设置定义](native-desktop/src/platform/windows/preferences.h) | 以独立库保存歌单顺序、偏好和下载记录。导出歌单不携带脚本。 |
 | 本地音频 | [播放线程](native-desktop/src/audio/wav_player.cpp) · [设备输出](native-desktop/src/audio/wasapi_output.cpp) | 按设备缓冲的剩余空间写入交错浮点帧。用已写帧减去设备排队帧计算进度，等待尾帧播完再切歌。 |
 | 在线音频 | [脚本会话](native-desktop/src/online/runtime.cpp) · [网络传输](native-desktop/src/online/transport.cpp) · [流播放](native-desktop/src/audio/stream_player.cpp) | 搜索结果保留 LX 元数据。使用音源时复用会话，临时播放地址只缓存在内存。 |

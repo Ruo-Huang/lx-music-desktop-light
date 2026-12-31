@@ -9,7 +9,7 @@ namespace lx::audio {
 struct StreamPlayer::Events final: IMFPMediaPlayerCallback {
   std::atomic<ULONG> refs{1};
   const ULONGLONG deadline=GetTickCount64()+30000;
-  std::atomic_bool opening{true},ended{false},failed{false},stopped{false};
+  std::atomic_bool seeking{false},opening{true},ended{false},failed{false},stopped{false};
   std::atomic<float> volume{0};
   HRESULT STDMETHODCALLTYPE QueryInterface(REFIID iid,void** dest) override {
     if (!dest) return E_POINTER;
@@ -37,12 +37,15 @@ struct StreamPlayer::Events final: IMFPMediaPlayerCallback {
       if (FAILED(event->pMediaPlayer->Play())) failed=true;
     }
     if (event->eEventType==MFP_EVENT_TYPE_PLAY) opening=false;
+    if (event->eEventType==MFP_EVENT_TYPE_POSITION_SET) seeking=false;
     if (event->eEventType==MFP_EVENT_TYPE_PLAYBACK_ENDED) ended=true;
   }
 };
 StreamPlayer::~StreamPlayer(){stop();}
 bool StreamPlayer::start(const std::wstring& url,float volume) {
   stop();
+  played_=lastPosition_=0;
+  lastTick_=GetTickCount64();
   events_=new Events();
   events_->volume=volume;
   // Resolve the URL asynchronously so a slow server cannot stall the Win32 message pump.
@@ -87,11 +90,28 @@ static std::uint32_t milliseconds(IMFPMediaPlayer* player,bool duration) {
 }
 std::uint32_t StreamPlayer::positionMs() const {return milliseconds(player_,false);}
 std::uint32_t StreamPlayer::durationMs() const {return milliseconds(player_,true);}
+std::uint64_t StreamPlayer::playedMs() {
+  if (!events_ || opening() || events_->seeking) return played_;
+  auto now=GetTickCount64();
+  auto pos=positionMs();
+  if (ended() && !pos) pos=durationMs();
+  // Count media clock progress, capped by elapsed time. A stalled stream
+  // and a paused clock add nothing even when the UI was busy.
+  if (pos>lastPosition_) played_+=std::min<std::uint64_t>(pos-lastPosition_,now-lastTick_);
+  lastPosition_=pos;
+  lastTick_=now;
+  return played_;
+}
 void StreamPlayer::seekFraction(double position) {
   if (!player_) return;
   PROPVARIANT value{};
   value.vt=VT_I8;
   value.hVal.QuadPart=static_cast<LONGLONG>(std::clamp(position,0.,1.)*durationMs()*10000);
-  player_->SetPosition(MFP_POSITIONTYPE_100NS,&value);
+  playedMs();
+  events_->seeking=true;
+  if (SUCCEEDED(player_->SetPosition(MFP_POSITIONTYPE_100NS,&value))) {
+    lastPosition_=static_cast<std::uint32_t>(value.hVal.QuadPart/10000);
+    lastTick_=GetTickCount64();
+  } else events_->seeking=false;
 }
 }

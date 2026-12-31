@@ -103,6 +103,7 @@ if(WIN32)
     native-desktop/src/platform/windows/lyrics.cpp
     native-desktop/src/platform/windows/download_queue.cpp
     native-desktop/src/platform/windows/now_playing.cpp
+    native-desktop/src/platform/windows/playback_log.cpp
     native-desktop/src/platform/windows/preferences.cpp
     native-desktop/src/platform/windows/settings_view.cpp
     native-desktop/src/online/runtime.cpp native-desktop/src/online/transport.cpp

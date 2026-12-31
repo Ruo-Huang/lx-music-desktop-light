@@ -92,6 +92,11 @@ static void verifyPlayback() {
 }
 static void stressPlayback() {
   auto song=songs.front();
+  auto path=fs::temp_directory_path()/("lx-stress-"+std::to_string(GetTickCount64()));
+  require(fs::create_directory(path),"isolated stress log folder");
+  prefs.logDir=path.wstring();
+  changeSetting(P::LogHistory,1);
+  changeSetting(P::LogDuration,1);
   auto cycle=[&](int count) {
     for (int i=0;i<count;++i) {
       playTrack(song,activeList);
@@ -105,7 +110,7 @@ static void stressPlayback() {
       RedrawWindow(mainWindow,nullptr,nullptr,RDW_INVALIDATE|RDW_UPDATENOW|RDW_ALLCHILDREN);
       require(!player.failed(),"rapid pause/seek");
     }
-    for (int i=0;i<100 && (!cover || g_lyrics.empty() || !player.positionFrames());++i) {
+    for (int i=0;i<100 && (!cover || g_lyrics.empty() || !player.playedMs());++i) {
       Sleep(10);tick();
     }
     require(cover && g_lyrics.size()==2 && player.positionFrames() && !player.failed(),"final track");
@@ -123,6 +128,23 @@ static void stressPlayback() {
     std::cout<<i*20<<" switches: handles "<<h<<" -> "<<hh<<", GDI "<<g<<" -> "<<gg<<std::endl;
     require(hh<=h+12 && gg<=g+4,"resource growth");
   }
+  playbackLog.shutdown();
+  require(!playbackLog.takeError(),"stress writer");
+  auto count=[](const fs::path& file) {
+    std::ifstream in(file);
+    std::string line;
+    int n=0;
+    while (std::getline(in,line)) ++n;
+    return n;
+  };
+  auto history=path/"lx-music-history.log",duration=path/"lx-music-duration.log";
+  require(count(history)>0 && count(history)==count(duration),"stress history and duration pairs");
+  fs::remove(history);
+  fs::remove(duration);
+  fs::remove(path);
+  changeSetting(P::LogHistory,0);
+  changeSetting(P::LogDuration,0);
+  changeSetting(P::LogDirectory,1);
 }
 int main(int argc,char** argv) try {
   SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
@@ -210,6 +232,19 @@ int main(int argc,char** argv) try {
     SendMessageW(settings.window,WM_LBUTTONUP,0,MAKELPARAM(px(x),px(y)));
     UpdateWindow(settings.window);
   };
+  SendMessageW(settings.window,WM_MOUSEWHEEL,MAKEWPARAM(0,-2400),0);
+  UpdateWindow(settings.window);
+  RECT client{};
+  GetClientRect(settings.window,&client);
+  auto height=MulDiv(client.bottom,96,dpi);
+  click(266,height-105);
+  click(266,height-67);
+  require(prefs[P::LogHistory] && prefs[P::LogDuration] &&
+          library->option("log.history")=="1" && library->option("log.duration")=="1","log controls");
+  snapshot(L"log-settings.png");
+  click(266,height-105);
+  click(266,height-67);
+  require(!prefs[P::LogHistory] && !prefs[P::LogDuration],"disable logs");
   click(44,70);
   require(settings.section==int(Section::Player),"playback settings page");
   click(266,80);
@@ -285,11 +320,32 @@ int main(int argc,char** argv) try {
   Sleep(260);tick();
   require(player.positionFrames()>=3*player.sampleRate(),"resume from saved position");
   resetPlayer();
+  auto folder=fs::temp_directory_path()/("lx-playback-"+std::to_string(GetTickCount64()));
+  require(fs::create_directory(folder),"isolated log directory");
+  prefs.logDir=folder.wstring();
+  changeSetting(P::LogHistory,1);
+  changeSetting(P::LogDuration,1);
   changeSetting(P::AutoPlay,1);
   restorePlayback();
   Sleep(260);tick();
   require(current && player.positionFrames()>0,"autoplay");
   resetPlayer();
+  playbackLog.shutdown();
+  for (auto name:{"lx-music-history.log","lx-music-duration.log"}) {
+    auto file=folder/name;
+    {
+      std::ifstream log(file);
+      std::string line;
+      require(bool(std::getline(log,line)) && line.ends_with(songs.front().title) &&
+              !std::getline(log,line),"one log line per playback");
+    }
+    fs::remove(file);
+  }
+  fs::remove(folder);
+  changeSetting(P::LogHistory,0);
+  changeSetting(P::LogDuration,0);
+  changeSetting(P::LogDirectory,1);
+  require(prefs.logDirectory()==fs::temp_directory_path(),"reset log path");
   playMode=PlayMode::ListLoop;
   songs.insert(songs.begin(),Track{"missing","missing","","","","nonexistent.wav",""});
   playDisplayed(songs.front());

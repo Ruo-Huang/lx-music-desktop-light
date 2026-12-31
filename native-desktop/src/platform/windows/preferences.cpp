@@ -2,6 +2,12 @@
 #include <algorithm>
 
 namespace lx::platform {
+std::filesystem::path Preferences::logDirectory() const {
+  if (!logDir.empty()) return logDir;
+  std::error_code ec;
+  auto path=std::filesystem::temp_directory_path(ec);
+  return ec ? std::filesystem::path{} : path;
+}
 void Preferences::load(storage::PlaylistStore& db) {
   *this=Preferences{};
   auto parse=[](std::string text,int max,int& dest) {
@@ -14,12 +20,14 @@ void Preferences::load(storage::PlaylistStore& db) {
     const auto& e=preferences[i];
     if (!*e.key) continue;
     auto v=db.option(e.key);
-    if (P(i)==P::Font || P(i)==P::Directory) {
+    if (P(i)==P::Font || P(i)==P::Directory || P(i)==P::LogDirectory) {
       if (v.empty() || v.size()>131072 || v.find('\0')!=std::string::npos ||
           !MultiByteToWideChar(CP_UTF8,MB_ERR_INVALID_CHARS,v.data(),int(v.size()),nullptr,0)) continue;
       try {
         auto value=std::filesystem::path(reinterpret_cast<const char8_t*>(v.c_str())).wstring();
-        (P(i)==P::Font ? font : dir)=std::move(value);
+        if (P(i)==P::LogDirectory) {
+          if (std::filesystem::path(value).is_absolute()) logDir=std::move(value);
+        } else (P(i)==P::Font ? font : dir)=std::move(value);
       } catch (const std::filesystem::filesystem_error&) {
         // Keep the default for a damaged UTF-8 option.
       }
@@ -33,6 +41,7 @@ void Preferences::load(storage::PlaylistStore& db) {
 void Preferences::save(storage::PlaylistStore& db,P id) const {
   auto& e=preferences[int(id)];
   if (*e.key) db.setOption(e.key,id==P::Font ? storage::utf8Path(font) :
+    id==P::LogDirectory ? storage::utf8Path(logDir) :
     id==P::Directory ? storage::utf8Path(dir) : id==P::Quality ? qualities[(*this)[id]] :
     std::to_string((*this)[id]));
 }

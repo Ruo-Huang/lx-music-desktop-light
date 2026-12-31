@@ -12,6 +12,7 @@ class SettingsView {
   HFONT font{},heading{},small{};
   int dpi=96,section=0,capture=-1;
   ULONGLONG deadline{};
+  bool logError{};
   std::array<bool,int(Action::Count)> conflicts{};
   void create(HWND parent,Preferences& settings);
   void refresh();

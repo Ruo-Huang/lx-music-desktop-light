@@ -207,8 +207,14 @@ void verifyStream(int port) {
   check(stream.durationMs()==2000,"stream duration");
   stream.setPaused(true);
   check(wait([&]{return stream.paused();}),"pause");
+  auto pausedMs=stream.playedMs();
+  Sleep(200);
+  check(pausedMs>0 && stream.playedMs()==pausedMs,"paused stream clock");
   stream.setPaused(false);
-  check(wait([&]{return stream.ended();}),"resume and finish");
+  check(wait([&]{return stream.positionMs()>350;}),"resume");
+  stream.seekFraction(.65);
+  check(wait([&]{stream.playedMs();return stream.ended();}),"stream seek and finish");
+  check(stream.playedMs()>700 && stream.playedMs()<1550,"stream listening time excludes seek");
   stream.stop();
   check(!stream.active(),"stream shutdown");
   std::cout<<"Loopback streaming, clock, pause, resume and end passed\n";

@@ -54,7 +54,7 @@ void WavPlayer::run(const std::filesystem::path& path,bool maxChannels,double se
   sampleRate_=block.rate;
   opened.set_value({});
   bool paused=false,eof=false;
-  uint64_t written=0;
+  uint64_t written=0,previous=0,played=0;
   unsigned offset=0;
   while (running_) {
     if (auto requested=paused_.load(); paused!=requested) {
@@ -67,12 +67,18 @@ void WavPlayer::run(const std::filesystem::path& path,bool maxChannels,double se
       eof=target==block.frames;
       if (!eof && !(pcm ? wav.seek(target) : media.seek(target)))
         throw std::runtime_error("跳转失败");
-      written=target;
+      written=previous=target;
       block.samples.clear();
       offset=0;
     }
     auto queued=output.queuedFrames();
-    positionFrames_=written-std::min<uint64_t>(queued,written);
+    // Count consumed source frames only. Resetting the baseline at a seek
+    // excludes discarded buffers and the jump itself, including resume offsets.
+    auto position=written-std::min<uint64_t>(queued,written);
+    if (position>previous) played+=position-previous;
+    previous=position;
+    playedFrames_=played;
+    positionFrames_=position;
     if (paused || (eof && queued)) { Sleep(8); continue; }
     if (eof) {
       if (!written) throw std::runtime_error("没有可播放的音频帧");
@@ -100,6 +106,7 @@ void WavPlayer::stop() {
   sampleRate_=0;
   totalFrames_=0;
   positionFrames_=0;
+  playedFrames_=0;
   seekFrame_=UINT64_MAX;
   paused_=false;
   ended_=false;

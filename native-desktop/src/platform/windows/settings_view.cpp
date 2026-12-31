@@ -104,19 +104,31 @@ void SettingsView::paint() {
     bool enabled=e.parent==P::Count || p[e.parent];
     auto color=enabled ? ink : RGB(164,176,172);
     int indent=e.parent==P::Count ? 0 : 22;
-    if (!e.choices.empty() || id==P::Font || id==P::Directory || id==P::Timer) {
+    if (!e.choices.empty() || id==P::Font || id==P::Directory || id==P::LogDirectory || id==P::Timer) {
       y+=6;
       text(rect(x,y,span,28),e.label,small,gray);
+      if (id==P::LogDirectory && logError) {
+        y+=28;
+        text(rect(x,y,span,28),L"写入失败，请检查目录权限或磁盘空间",small,RGB(177,87,40));
+      }
       y+=31;
       if (e.choices.empty()) {
         std::wstring title;
         if (id==P::Font) title=p.font.empty() ? L"默认字体" : p.font;
         if (id==P::Directory) title=p.dir.empty() ? L"首次下载时选择目录" : p.dir;
+        if (id==P::LogDirectory) {
+          title=p.logDir.empty() ? L"默认 · %TEMP%" : p.logDir;
+          if (!p.logDir.empty()) {
+            auto reset=rect(x+span-104,y-31,104,28);
+            if (hit(reset,i,1)) box(reset,light);
+            text(reset,L"恢复默认",small,green,DT_CENTER);
+          }
+        }
         if (id==P::Timer) {
           auto now=GetTickCount64();
           title=deadline>now ? std::to_wstring((deadline-now+59999)/60000)+L" 分钟后暂停" : L"未开启";
         }
-        int width=id==P::Directory ? span : std::min(span,310);
+        int width=(id==P::Directory || id==P::LogDirectory) ? span : std::min(span,310);
         auto r=rect(x,y,width,36);
         box(r,hit(r,i,0)?RGB(212,239,224):light);
         text(rect(x+11,y,width-82,36),title,font,ink,DT_PATH_ELLIPSIS);
@@ -149,6 +161,10 @@ void SettingsView::paint() {
       else { InflateRect(&mark,-px(1),-px(1)); box(mark,white); }
       text(rect(x+indent+29,y,span-indent-29,38),e.label,font,color);
       y+=38;
+    }
+    if (id==P::LogDuration) {
+      text(rect(x,y,span,28),L"切歌、停止或退出时保存时长。仅记时长时不写歌名。",small,gray);
+      y+=30;
     }
     if (id==P::LocalKeys || id==P::GlobalKeys) {
       int base=id==P::GlobalKeys ? int(Action::Count) : 0;

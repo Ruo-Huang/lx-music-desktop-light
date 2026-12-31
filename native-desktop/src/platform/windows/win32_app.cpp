@@ -22,6 +22,7 @@
 #include "storage/playlist_store.h"
 #include "windows_shell.h"
 #include "settings_view.h"
+#include "playback_log.h"
 #include "download_queue.h"
 #include "audio/wasapi_output.h"
 #include <commdlg.h>
@@ -43,6 +44,7 @@ namespace fs = std::filesystem;
 WindowsShell g_shell;
 Preferences prefs;
 SettingsView settings;
+PlaybackLog playbackLog;
 bool details=false,fullscreen=false,keepAwake=false;
 WINDOWPLACEMENT oldPlacement{sizeof(WINDOWPLACEMENT)};
 int detailLine=-1,dragLine=-1,dragStart{},dragOrigin{};
@@ -303,7 +305,20 @@ void refreshMedia() {
   refreshLyrics();
   refreshCover();
 }
+void samplePlayback() {
+  if (!current) return;
+  playbackLog.sample(current->title,stream.active() ? stream.playedMs() : player.playedMs());
+}
+void finishPlaybackLog() {
+  samplePlayback();
+  playbackLog.finish();
+}
+void configurePlaybackLog() {
+  playbackLog.configure(prefs.logDirectory(),prefs[P::LogHistory],prefs[P::LogDuration]);
+  settings.logError=false;
+}
 void resetPlayer() {
+  finishPlaybackLog();
   skipAt=0;
   pendingSeek=0;
   failedIds.clear();
@@ -351,6 +366,7 @@ void playbackFailed(const std::wstring& reason) {
   jobs.cancel(Task::Playback);
   if (prefs[P::SkipErrors] && current && !playingList.empty() && playMode!=PlayMode::None &&
       failedIds.insert(current->id).second && failedIds.size()<32) {
+    finishPlaybackLog();
     player.stop();
     stream.stop();
     skipAt=GetTickCount64()+1200;
@@ -367,8 +383,6 @@ void startOnline(const Track& t,const std::string& list) {
   auto data=metadata(t);
   current=t;
   playingList=list;
-  player.stop();
-  stream.stop();
   status(L"正在解析音源   "+titleOf(t));
   SetWindowTextW(controls[Play],L"取消");
   SendMessageW(controls[Seek],TBM_SETPOS,TRUE,0);
@@ -385,7 +399,11 @@ void startOnline(const Track& t,const std::string& list) {
     };
   },[](const auto& error){playbackFailed(toWide(error));});
 }
-void playTrack(Track song, std::string list,double start=0) {
+void playTrack(Track song, std::string list,double start=0,bool resume=false) {
+  if (resume) playbackLog.restartClock();
+  else finishPlaybackLog();
+  player.stop();
+  stream.stop();
   skipAt=0;
   pendingSeek=start;
   clearMedia();
@@ -401,8 +419,6 @@ void playTrack(Track song, std::string list,double start=0) {
     catch (const std::exception& e) {playbackFailed(toWide(e.what()));}
     return;
   }
-  jobs.cancel(Task::Playback);
-  stream.stop();
   const fs::path path(toWide(song.filePath));
   std::error_code ec;
   if (path.empty() || !fs::is_regular_file(path,ec)) {
@@ -469,7 +485,7 @@ void step(Advance event) {
 }
 void playOrPause() {
   if (skipAt || jobs.busy(Task::Playback) || stream.opening()) { resetPlayer(); return; }
-  if (current && !stream.active() && !player.sampleRate()) {playTrack(*current,playingList,pendingSeek);return;}
+  if (current && !stream.active() && !player.sampleRate()) {playTrack(*current,playingList,pendingSeek,true);return;}
   if (stream.active()) {
     auto pause=!stream.paused();
     stream.setPaused(pause);
@@ -508,6 +524,11 @@ void seekTo(double seconds) {
   } else if (auto frames=player.totalFrames()) player.seekFraction(seconds*player.sampleRate()/frames);
 }
 void tick() {
+  samplePlayback();
+  if (playbackLog.takeError()) {
+    settings.logError=true;
+    settings.refresh();
+  }
   jobs.poll();
   pollDownloads();
   auto now=GetTickCount64();
@@ -552,6 +573,7 @@ void tick() {
       else {
         try { remember(); } catch (const std::exception&) { retrySaveAt=now+30000; }
         pendingSeek=player.sampleRate() ? double(player.positionFrames())/player.sampleRate() : elapsedSeconds;
+        samplePlayback();
         player.stop();
       }
       SetWindowTextW(controls[Play],L"播放");
@@ -1800,16 +1822,22 @@ void changeSetting(P id,int value) {
       if (!ChooseFontW(&choose)) return;
       prefs.font=f.lfFaceName;
     }
-  } else if (id==P::Directory) {
-    auto folders=chooseFiles(mainWindow,Pick::Destination);
+  } else if (id==P::LogDirectory && value==1) {
+    prefs.logDir.clear();
+  } else if (id==P::Directory || id==P::LogDirectory) {
+    auto folders=chooseFiles(mainWindow,id==P::Directory ? Pick::Destination : Pick::LogDirectory);
     if (folders.empty()) return;
-    prefs.dir=folders.front().wstring();
+    (id==P::Directory ? prefs.dir : prefs.logDir)=folders.front().wstring();
   } else {
     if (value<0 || value>=(e.choices.empty()?2:int(e.choices.size()))) return;
     prefs[id]=value;
   }
   try { prefs.save(*library,id); }
   catch (...) { prefs=std::move(previous); throw; }
+  if (id==P::LogDirectory || id==P::LogHistory || id==P::LogDuration) {
+    samplePlayback();
+    configurePlaybackLog();
+  }
   if (id==P::Font || id==P::FontSize) {changeFonts();resize();}
   if (id==P::Size) applySize();
   if (id==P::GlobalKeys) applyKeys(true);
@@ -2118,6 +2146,7 @@ int run(HINSTANCE instance,int show) {
   RECT work{};
   SystemParametersInfoW(SPI_GETWORKAREA,0,&work,0);
   prefs.load(*library);
+  configurePlaybackLog();
   int width=std::min<int>(px(widths[prefs[P::Size]]),work.right-work.left);
   int height=std::min<int>(px(widths[prefs[P::Size]]*9/14),work.bottom-work.top);
   auto title=preview.empty()? L"LX Music  ·  我的音乐" : L"LX Music  ·  歌单预览（修改仅本次有效）";
@@ -2132,7 +2161,7 @@ int run(HINSTANCE instance,int show) {
   if (preview.empty() && audio.empty()) restorePlayback();
   if (!audio.empty()) {
     std::string error;
-    if (player.start(audio,&error,fs::temp_directory_path()/L"lx-music-native-test.log")) {
+    if (player.start(audio,&error,prefs.logDirectory()/L"lx-music-native-test.log")) {
       current=Track{"",lx::storage::utf8Path(audio.stem()),"","","",lx::storage::utf8Path(audio),""};
       SetWindowTextW(controls[Play],L"暂停");
     } else status(toWide(error));
@@ -2172,9 +2201,11 @@ int run(HINSTANCE instance,int show) {
     DispatchMessageW(&m);
   }
   if (keepAwake) SetThreadExecutionState(ES_CONTINUOUS);
+  finishPlaybackLog();
   downloads.cancel();
   stream.stop();
   player.stop();
+  playbackLog.shutdown();
   jobs.shutdown();
   downloads.shutdown();
   pollDownloads();

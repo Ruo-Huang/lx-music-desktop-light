@@ -1,4 +1,5 @@
 #include "platform/windows/preferences.h"
+#include "platform/windows/playback_log.h"
 #include "platform/windows/download_queue.h"
 #include "platform/windows/now_playing.h"
 #include "audio/wav_decoder.h"
@@ -67,12 +68,15 @@ void verifyPreferences(const fs::path& dir) {
     Preferences prefs;
     prefs.load(db);
     require(prefs[P::Animation] && prefs[P::Progress] && !prefs[P::Desktop] && !prefs[P::Resume],"defaults");
+    require(!prefs[P::LogHistory] && !prefs[P::LogDuration] && prefs.logDirectory()==fs::temp_directory_path(),"logs default off");
+    prefs.logDir=(dir/L"播放记录").wstring();
+    prefs[P::LogHistory]=1;
     prefs[P::Size]=6;
     prefs[P::Quality]=3;
     prefs[P::Resume]=1;
     prefs.font=L"宋体";
     prefs.dir=dir.wstring();
-    for (auto key:{P::Size,P::Resume,P::Quality,P::Directory,P::Font}) prefs.save(db,key);
+    for (auto key:{P::Size,P::Resume,P::Quality,P::Directory,P::Font,P::LogDirectory,P::LogHistory}) prefs.save(db,key);
     db.setOption(keyName(0),"0");
     db.setOption("download.concurrent","-1");
   }
@@ -84,6 +88,11 @@ void verifyPreferences(const fs::path& dir) {
   saved.load(db);
   require(saved[P::Resume] && saved[P::Size]==6 && saved.font==L"宋体" && saved.dir==dir.wstring() &&
           saved[P::Quality]==3 && !saved.keys[0] && saved[P::Concurrent]==1,"persistence and validation");
+  require(saved[P::LogHistory] && !saved[P::LogDuration] && saved.logDirectory()==dir/L"播放记录","log preferences");
+  saved.logDir.clear();
+  saved.save(db,P::LogDirectory);
+  saved.load(db);
+  require(saved.logDirectory()==fs::temp_directory_path(),"restore default log folder");
   db.setOption(preferences[int(P::Font)].key,std::string("A\0B",3));
   db.setOption(preferences[int(P::Directory)].key,std::string("\xff",1));
   saved.load(db);
@@ -103,6 +112,52 @@ void verifyPublication(const fs::path& dir) {
   require(!replaced && fs::file_size(path)==5,"cache survived failed replace");
   require(publishLyrics(path,"second",true,{}) && fs::file_size(path)==6,"retry cache update");
   for (auto& f:fs::directory_iterator(dir)) require(f.path().extension()!=".part","orphan lyric temp");
+}
+void verifyLogs(const fs::path& dir) {
+  auto a=dir/L"日志 A", b=dir/L"日志 B";
+  auto read=[](const fs::path& file) {
+    std::ifstream input(file,std::ios::binary);
+    require(bool(input),"open playback log");
+    return std::string(std::istreambuf_iterator<char>(input),{});
+  };
+  auto history=a/"lx-music-history.log",duration=a/"lx-music-duration.log";
+  PlaybackLog log;
+  log.configure(a,false,false);
+  log.sample("ignored",400);
+  log.finish();
+  require(!fs::exists(a),"disabled logging created files");
+  log.configure(a,true,false);
+  log.sample("failed",0);
+  log.finish();
+  log.sample("第一首\r\n测试",25);
+  log.sample("第一首",100);
+  log.sample("第一首",100);
+  log.finish();
+  log.shutdown();
+  require(!fs::exists(duration) && read(history).ends_with("\t第一首  测试\r\n"),"history only");
+  log.configure(a,true,true);
+  log.sample("第二首",150);
+  log.sample("第二首",150);
+  log.restartClock();
+  log.sample("第二首",1084);
+  log.configure(b,true,true);
+  log.sample("第二首",1627);
+  log.finish();
+  log.configure(b,false,true);
+  log.sample("private title",3600123);
+  log.shutdown();
+  require(!log.takeError(),"log writer");
+  auto lines=read(history);
+  require(std::count(lines.begin(),lines.end(),'\n')==2 && lines[4]=='-' && lines[10]==' ' &&
+          lines[23]=='\t' && lines.ends_with("\t第二首\r\n"),"ordered history and no duplicates");
+  require(read(duration).ends_with("\t00:00:01.234\t第二首\r\n"),"partial play duration");
+  auto times=read(b/"lx-music-duration.log");
+  require(!fs::exists(b/"lx-music-history.log") && times.find("private title")==std::string::npos &&
+          times.find("00:00:00.543\t第二首")!=std::string::npos && times.ends_with("01:00:00.123\r\n"),"duration privacy and directory change");
+  log.configure(history,true,true); // A regular file cannot be a directory.
+  log.sample("bad path",1);
+  log.shutdown();
+  require(log.takeError() && read(history)==lines,"write failure isolated");
 }
 void verifyQueue() {
   std::atomic_int inFlight{},started{};
@@ -193,7 +248,7 @@ void verifyPlayback(const fs::path& path) {
   require(!player.failed() && player.positionFrames()>0 && player.totalFrames()>0,"device playback");
   player.setPaused(true);
   Sleep(120);
-  auto before=player.positionFrames();
+  auto before=player.positionFrames(),played=player.playedMs();
   Sleep(130);
   require(player.positionFrames()==before,"paused clock");
   for (double at:{.2,.8,.15,.51}) {
@@ -201,12 +256,14 @@ void verifyPlayback(const fs::path& path) {
     Sleep(140);
     require(!player.failed() && std::abs(double(player.positionFrames())/player.totalFrames()-at)<.01,"seek");
   }
+  require(played && player.playedMs()==played,"no time for pause or seek");
   player.setPaused(false);
   Sleep(320);
   require(!player.failed() && player.positionFrames()>player.totalFrames()*.51,"resume");
   player.seekFraction(1.-.6*player.sampleRate()/player.totalFrames());
   for (int i=0;i<50 && !player.ended() && !player.failed();++i) Sleep(100);
   require(player.ended() && !player.failed(),"natural end");
+  require(player.playedMs()>played+500 && player.playedMs()<played+2500,"listening time excludes seeking");
   if (path.extension()==".flac") {
     MediaDecoder decoder;
     AudioBlock block;
@@ -226,6 +283,7 @@ int main(int argc,char** argv) try {
   verifyLyrics();
   verifyPreferences(dir);
   verifyPublication(dir);
+  verifyLogs(dir);
   verifyQueue();
   verifyDownload(dir);
   for (int i=1;i<argc;++i) {

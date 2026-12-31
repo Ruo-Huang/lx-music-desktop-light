@@ -19,6 +19,10 @@ class WavPlayer {
   bool ended() const {return ended_;}
   bool failed() const {return failed_;}
   uint64_t positionFrames() const {return positionFrames_;}
+  uint64_t playedMs() const {
+    auto rate=sampleRate();
+    return rate ? playedFrames_.load()*1000/rate : 0;
+  }
   uint64_t totalFrames() const {return totalFrames_;}
   unsigned sampleRate() const {return sampleRate_;}
  private:
@@ -28,7 +32,7 @@ class WavPlayer {
   std::filesystem::path logPath_;
   std::atomic<bool> running_{},paused_{},ended_{},failed_{};
   std::atomic<float> volume_{1};
-  std::atomic<uint64_t> positionFrames_{},totalFrames_{},seekFrame_{UINT64_MAX};
+  std::atomic<uint64_t> positionFrames_{},totalFrames_{},playedFrames_{},seekFrame_{UINT64_MAX};
   std::atomic<unsigned> sampleRate_{};
 };
 }
