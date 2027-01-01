@@ -22,7 +22,7 @@ struct DetailView {
   void scroll(int steps,const Lyrics&);
   int lineAt(int x,int y) const;
   void paint(HDC,const Layout&,int dpi,HFONT normal,HFONT small,HFONT bold,HFONT title,
-             HBITMAP cover,const std::array<std::wstring,3>& fields,const Lyrics& lyrics,
+             HBITMAP cover,bool customBackground,const std::array<std::wstring,3>& fields,const Lyrics& lyrics,
              const Preferences&,int active,size_t sung,bool dragging,const wchar_t* empty);
 };
 std::wstring lyricText(const Lyrics&,const Preferences&,int only=-1);

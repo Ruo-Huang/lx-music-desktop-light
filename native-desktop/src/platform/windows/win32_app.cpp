@@ -12,6 +12,7 @@
 #include "now_playing.h"
 #include <gdiplus.h>
 #include "icons.h"
+#include "light_icon.h"
 #include <cstdlib>
 #include <chrono>
 #include "../../audio/wav_player.h"
@@ -75,7 +76,7 @@ constexpr COLORREF accent=RGB(32,161,112),ink=RGB(25,135,94),primary=RGB(44,57,5
 constexpr COLORREF muted=RGB(105,125,117),lineColor=RGB(227,237,231);
 constexpr int baseId = 300;
 HWND mainWindow{}, controls[ControlCount]{};
-HFONT normalFont{}, titleFont{}, smallFont{}, boldFont{};
+HFONT normalFont{}, titleFont{}, smallFont{}, boldFont{}, compactFont{};
 HBRUSH darkBrush{}, sideBrush{}, footerBrush{}, panelBrush{};
 int dpi = 96;
 Layout layout(1100,700);
@@ -782,7 +783,7 @@ void exportList() {
   auto path=chooseBackupPath(mainWindow,action==1 ? listTitle : L"");
   if (path.empty()) return;
   library->exportFile(path,action==1 ? activeList : "");
-  MessageBoxW(mainWindow,L"歌单已导出，文件中仅包含歌曲信息和路径。",L"LX Music",MB_ICONINFORMATION);
+  MessageBoxW(mainWindow,L"歌单已导出，文件中仅包含歌曲信息和路径。",L"LX Music Light",MB_ICONINFORMATION);
 }
 
 void onlineError(const std::string& error) {
@@ -1176,7 +1177,7 @@ void command(Control id, int event) {
         auto added=library->addFiles(activeList,files);
         SetWindowTextW(controls[Search],L"");
         reloadTracks();
-        if (!added) MessageBoxW(mainWindow,L"没有可添加的新歌曲，重复或不可用的文件已跳过。",L"LX Music",MB_ICONINFORMATION);
+        if (!added) MessageBoxW(mainWindow,L"没有可添加的新歌曲，重复或不可用的文件已跳过。",L"LX Music Light",MB_ICONINFORMATION);
         else if (!current) status(L"已添加 "+std::to_wstring(added)+L" 首歌曲");
         break;
       }
@@ -1287,6 +1288,14 @@ void label(HDC dc, Box b, const std::wstring& text, HFONT font, COLORREF color, 
   DrawTextW(dc,text.c_str(),-1,&rect,alignment|DT_SINGLELINE|DT_VCENTER|DT_END_ELLIPSIS|DT_NOPREFIX);
   SelectObject(dc,old);
 }
+// Keep short labels readable in fixed-width columns even at the largest UI font size.
+HFONT fitLabel(HDC dc,int width,const std::wstring& text,HFONT preferred) {
+  auto old=SelectObject(dc,preferred);
+  SIZE size{};
+  GetTextExtentPoint32W(dc,text.c_str(),int(text.size()),&size);
+  SelectObject(dc,old);
+  return size.cx<=px(width) ? preferred : compactFont;
+}
 void fill(HDC dc, RECT r, COLORREF color) {
   SetDCBrushColor(dc,color);
   FillRect(dc,&r,static_cast<HBRUSH>(GetStockObject(DC_BRUSH)));
@@ -1309,10 +1318,12 @@ void columns(HDC dc,int x,int y,int w,int h,const Track* t=nullptr,unsigned numb
   int action=x+w-78,time=action-65;
   int start=x+42,space=time-start;
   int artist=start+space*(wide ? 43 : 64)/100,album=start+space*70/100;
-  auto color=playing ? ink : (t ? primary : muted);
+  auto secondary=settings.wallpaper.image ? RGB(56,75,69) : muted;
+  auto emphasis=settings.wallpaper.image ? RGB(0,91,62) : ink;
+  auto color=playing ? emphasis : (t ? primary : secondary);
   auto font=t ? normalFont : smallFont;
   if (playing) icon(dc,Lists,{x,y,36,h},accent,15);
-  else label(dc,{x,y,36,h},t ? std::to_wstring(number):L"#",smallFont,muted,DT_CENTER);
+  else label(dc,{x,y,36,h},t ? std::to_wstring(number):L"#",smallFont,secondary,DT_CENTER);
   int tag=t && !group && w>=475 ? 44 : 0;
   auto title=t ? titleOf(*t) : group ? L"歌单名称" : L"歌曲名";
   label(dc,{start,y,artist-start-10-tag,h},title,font,color);
@@ -1322,12 +1333,13 @@ void columns(HDC dc,int x,int y,int w,int h,const Track* t=nullptr,unsigned numb
     GetTextExtentPoint32W(dc,title.c_str(),static_cast<int>(title.size()),&measure);
     SelectObject(dc,old);
     int tx=std::min(artist-10-tag,start+dp(measure.cx)+7);
-    label(dc,{tx,y,tag,h},platformName(t->source),smallFont,ink);
+    auto source=platformName(t->source);
+    label(dc,{tx,y,tag,h},source,fitLabel(dc,tag,source,smallFont),emphasis);
   }
   label(dc,{artist,y,(wide ? album:time)-artist-10,h},t ? toWide(t->artist) : group ? L"创建者":L"艺术家",font,color);
   if (wide) label(dc,{album,y,time-album-10,h},t ? toWide(t->album) : group ? L"来源":L"专辑名",font,color);
-  label(dc,{time,y,61,h},t ? toWide(t->duration):group ? L"曲目":L"时长",font,t ? muted:color,DT_CENTER);
-  if (!t) label(dc,{action,y,78,h},L"操作",smallFont,muted,DT_CENTER);
+  label(dc,{time,y,61,h},t ? toWide(t->duration):group ? L"曲目":L"时长",font,t ? secondary:color,DT_CENTER);
+  if (!t) label(dc,{action,y,78,h},L"操作",smallFont,secondary,DT_CENTER);
   else if (group) icon(dc,NextPage,{action,y,78,h},accent,18);
   else {
     icon(dc,Songs,{action,y,39,h},accent,18);
@@ -1385,7 +1397,9 @@ void paintDetails(HDC target) {
   HBITMAP bitmap=CreateCompatibleBitmap(target,area.right,area.bottom);
   auto old=SelectObject(dc,bitmap);
   fill(dc,area,background);
-  detail.paint(dc,layout,dpi,normalFont,smallFont,boldFont,titleFont,cover.get(),detailInfo(),g_lyrics,prefs,
+  settings.wallpaper.paint(dc,prefs);
+  detail.paint(dc,layout,dpi,normalFont,smallFont,boldFont,titleFont,cover.get(),bool(settings.wallpaper.image),
+               detailInfo(),g_lyrics,prefs,
                dragLine>=0?dragLine:detailLine,sungChars,dragLine>=0,
                jobs.busy(Task::Lyrics)?L"正在读取歌词…":L"暂无同步歌词");
   BitBlt(target,area.left,0,area.right-area.left,area.bottom,dc,area.left,0,SRCCOPY);
@@ -1398,9 +1412,13 @@ void paint(HWND hwnd) {
   HDC dc=BeginPaint(hwnd,&ps);
   RECT r{}; GetClientRect(hwnd,&r);
   int h=dp(r.bottom),left=layout.left,right=layout.right;
-  if (!details) fill(dc,r,background);
+  if (!details) {
+    fill(dc,r,background);
+    settings.wallpaper.paint(dc,prefs);
+  }
   fill(dc,bounds({0,0,Layout::rail,h}),railColor);
-  label(dc,{0,4,Layout::rail,57},L"LX",titleFont,accent,DT_CENTER);
+  DrawIconEx(dc,px(15),px(7),lightIcon(48),px(36),px(36),0,nullptr,DI_NORMAL);
+  label(dc,{0,42,Layout::rail,23},L"Light 版",compactFont,ink,DT_CENTER);
   fill(dc,bounds({Layout::rail,layout.footer,right+20-Layout::rail,82}),footer);
   if (details && current) paintDetails(dc);
   else {
@@ -1461,7 +1479,7 @@ void paint(HWND hwnd) {
     rounded(dc,bounds(b),highlight,14);
     icon(dc,Status,b,accent,36);
   }
-  label(dc,layout.clock,clockLabel,normalFont,muted,DT_CENTER);
+  label(dc,layout.clock,clockLabel,fitLabel(dc,layout.clock.w,clockLabel,normalFont),muted,DT_CENTER);
   EndPaint(hwnd,&ps);
 }
 void drawItem(const DRAWITEMSTRUCT& d) {
@@ -1478,7 +1496,16 @@ void drawItem(const DRAWITEMSTRUCT& d) {
   }
   if (id==Songs && d.itemID<visible.size() && visible[d.itemID]<displayed().size()) {
     auto& song=displayed()[visible[d.itemID]];
-    fill(dc,d.rcItem,chosen ? highlight : static_cast<int>(d.itemID)==hoverRow ? panel : background);
+    bool hot=static_cast<int>(d.itemID)==hoverRow;
+    fill(dc,d.rcItem,chosen ? highlight : hot ? panel : background);
+    if (!chosen && !hot && settings.wallpaper.image) {
+      int saved=SaveDC(dc);
+      if (saved) {
+        IntersectClipRect(dc,d.rcItem.left,d.rcItem.top,d.rcItem.right,d.rcItem.bottom);
+        settings.wallpaper.paint(dc,prefs,d.hwndItem);
+        RestoreDC(dc,saved);
+      }
+    }
     columns(dc,0,y,w,h,&song,d.itemID+1);
     return;
   }
@@ -1490,6 +1517,7 @@ void drawItem(const DRAWITEMSTRUCT& d) {
   bool nav=id>=Discover && id<=SettingsTab;
   bool setting=page==Page::Settings && id==Sources;
   fill(dc,d.rcItem,nav ? railColor : (id==Import || id==Create) ? sidebar : background);
+  if (!nav && id!=Import && id!=Create && id<Songs) settings.wallpaper.paint(dc,prefs,d.hwndItem);
   if (nav) {
     bool active=(id==Discover && onlineView) || (id==LibraryTab && page==Page::Library) ||
        (id==DownloadsTab && page==Page::Downloads) || (id==SettingsTab && page==Page::Settings);
@@ -1703,13 +1731,24 @@ LRESULT CALLBACK emptyList(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp, UINT_PTR, 
       return 0;
     }
   }
-  if (msg==WM_PAINT && visible.empty()) {
+  if (msg==WM_PAINT && (visible.empty() || settings.wallpaper.image)) {
     PAINTSTRUCT ps{};
     auto dc=BeginPaint(hwnd,&ps);
     RECT r{}; GetClientRect(hwnd,&r);
     fill(dc,r,background);
+    settings.wallpaper.paint(dc,prefs,hwnd);
     int w=dp(r.right),y=dp(r.bottom)/2;
-    if (page==Page::Downloads) {
+    if (!visible.empty()) {
+      // Paint the fixed backdrop once, including the space below a short list.
+      int selected=int(SendMessageW(hwnd,LB_GETCURSEL,0,0));
+      for (int i=int(SendMessageW(hwnd,LB_GETTOPINDEX,0,0));i>=0 && i<int(visible.size());++i) {
+        RECT row{};
+        if (SendMessageW(hwnd,LB_GETITEMRECT,i,reinterpret_cast<LPARAM>(&row))==LB_ERR || row.top>=r.bottom) break;
+        if (!RectVisible(dc,&row) || visible[i]>=displayed().size()) continue;
+        if (i==selected || i==hoverRow) fill(dc,row,i==selected ? highlight : panel);
+        columns(dc,0,dp(row.top),w,dp(row.bottom-row.top),&displayed()[visible[i]],i+1);
+      }
+    } else if (page==Page::Downloads) {
       label(dc,{0,y-27,w,26},downloaded.empty()?L"还没有下载记录":L"没有匹配的下载",boldFont,primary,DT_CENTER);
       label(dc,{0,y+4,w,26},L"下载完成的歌曲会显示在这里",smallFont,muted,DT_CENTER);
     } else if (onlineView) {
@@ -1724,6 +1763,14 @@ LRESULT CALLBACK emptyList(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp, UINT_PTR, 
     EndPaint(hwnd,&ps);
     return 0;
   }
+  // A native list box scrolls existing pixels, which would also move the wallpaper.
+  if (settings.wallpaper.image && (msg==WM_VSCROLL || msg==WM_MOUSEWHEEL || msg==WM_KEYDOWN ||
+      msg==LB_SETTOPINDEX || msg==LB_SETCURSEL || msg==WM_TIMER || msg==WM_CHAR)) {
+    auto top=SendMessageW(hwnd,LB_GETTOPINDEX,0,0);
+    auto result=DefSubclassProc(hwnd,msg,wp,lp);
+    if (top!=SendMessageW(hwnd,LB_GETTOPINDEX,0,0)) InvalidateRect(hwnd,nullptr,FALSE);
+    return result;
+  }
   return DefSubclassProc(hwnd,msg,wp,lp);
 }
 
@@ -1733,6 +1780,7 @@ void resize() {
   GetClientRect(mainWindow,&r);
   hideFlyout();
   layout=Layout(dp(r.right),dp(r.bottom),page,browse);
+  settings.wallpaper.area=bounds({Layout::rail,0,layout.right+20-Layout::rail,layout.footer-5});
   for (int i=0;i<ControlCount;++i) {
     auto b=layout.box[i];
     if (!b.w || (details && i>SettingsTab && i<Previous)) {ShowWindow(controls[i],SW_HIDE); continue;}
@@ -1755,6 +1803,9 @@ void changeFonts() {
     font=CreateFontW(-px(size+adjust[prefs[P::FontSize]]),0,0,0,weight,FALSE,FALSE,FALSE,DEFAULT_CHARSET,
                      OUT_DEFAULT_PRECIS,CLIP_DEFAULT_PRECIS,CLEARTYPE_QUALITY,DEFAULT_PITCH,prefs.font.empty()?L"Microsoft YaHei UI":prefs.font.c_str());
   };
+  if (compactFont) DeleteObject(compactFont);
+  compactFont=CreateFontW(-px(13),0,0,0,FW_SEMIBOLD,FALSE,FALSE,FALSE,DEFAULT_CHARSET,
+      OUT_DEFAULT_PRECIS,CLIP_DEFAULT_PRECIS,CLEARTYPE_QUALITY,DEFAULT_PITCH,L"Microsoft YaHei UI");
   set(normalFont,14,FW_NORMAL);
   set(smallFont,13,FW_NORMAL);
   set(boldFont,18,FW_SEMIBOLD);
@@ -1786,6 +1837,11 @@ void createControls() {
     tooltip(id,true);
   };
   constexpr DWORD listStyle=WS_TABSTOP|WS_VSCROLL|LBS_NODATA|LBS_OWNERDRAWFIXED|LBS_NOINTEGRALHEIGHT|LBS_NOTIFY;
+  SendMessageW(mainWindow,WM_SETICON,ICON_SMALL,reinterpret_cast<LPARAM>(lightIcon(GetSystemMetrics(SM_CXSMICON))));
+  auto savedImage=library->option(Wallpaper::key);
+  settings.wallpaper.restore(savedImage);
+  if (!savedImage.empty() && !settings.wallpaper.image)
+    settings.wallpaperError=L"无法读取已保存的背景，请重新导入或恢复默认";
   settings.create(mainWindow,prefs);
   netCover=prefs[P::NetCover];
   netLyrics=prefs[P::NetLyrics];
@@ -1889,7 +1945,47 @@ void applyKeys(bool enable) {
   }
   settings.refresh();
 }
+void repaintWallpaper() {
+  RedrawWindow(mainWindow,nullptr,nullptr,RDW_INVALIDATE|RDW_ALLCHILDREN);
+}
+void importWallpaper(const fs::path& path) {
+  if (settings.importing) return;
+  jobs.start(Task::Wallpaper,[path](std::stop_token) {
+    auto result=Wallpaper::prepare(path);
+    return [result=std::move(result)]() mutable {
+      // Commit before replacing the visible image so a failed write keeps the previous one.
+      library->setOption(Wallpaper::key,result.encoded);
+      settings.wallpaper.image=std::move(result.image);
+      settings.importing=false;
+      repaintWallpaper();
+    };
+  },[](const std::string& error){
+    settings.importing=false;
+    settings.wallpaperError=toWide(error);
+    settings.refresh();
+  });
+  settings.wallpaperError.clear();
+  settings.importing=true;
+  settings.refresh();
+}
 void changeSetting(P id,int value) {
+  if (id==P::Wallpaper) {
+    if (value==1) {
+      if (settings.importing) {
+        jobs.cancel(Task::Wallpaper);
+        settings.importing=false;
+      } else {
+        library->setOption(Wallpaper::key,"");
+        settings.wallpaper.image.reset();
+      }
+      settings.wallpaperError.clear();
+      repaintWallpaper();
+    } else if (!settings.importing) {
+      auto files=chooseFiles(mainWindow,Pick::Wallpaper);
+      if (!files.empty()) importWallpaper(files.front());
+    }
+    return;
+  }
   auto previous=prefs;
   auto& e=preferences[int(id)];
   if (e.parent!=P::Count && !prefs[e.parent]) return;
@@ -1954,6 +2050,7 @@ void changeSetting(P id,int value) {
   }
   if (id==P::Font || id==P::FontSize) {changeFonts();resize();}
   if (id==P::Size) applySize();
+  if (id==P::WallpaperOpacity) repaintWallpaper();
   if (id==P::GlobalKeys) applyKeys(true);
   if (id==P::Resume || id==P::AutoPlay) {
     if (!prefs[P::Resume] && !prefs[P::AutoPlay]) {
@@ -2236,7 +2333,7 @@ LRESULT CALLBACK windowProc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) try {
   }
   return DefWindowProcW(hwnd,msg,wp,lp);
 } catch (const std::exception& error) {
-  MessageBoxW(hwnd,toWide(error.what()).c_str(),L"LX Music",MB_ICONWARNING);
+  MessageBoxW(hwnd,toWide(error.what()).c_str(),L"LX Music Light",MB_ICONWARNING);
   return 0;
 }
 
@@ -2276,6 +2373,7 @@ int run(HINSTANCE instance,int show) {
   WNDCLASSW wc{};
   wc.hInstance=instance;
   wc.lpfnWndProc=windowProc;
+  wc.hIcon=lightIcon(GetSystemMetrics(SM_CXICON));
   wc.lpszClassName=L"LXMusicNativeWindow";
   wc.hCursor=LoadCursorW(nullptr,IDC_ARROW);
   wc.hbrBackground=darkBrush;
@@ -2286,7 +2384,7 @@ int run(HINSTANCE instance,int show) {
   configurePlaybackLog();
   int width=std::min<int>(px(widths[prefs[P::Size]]),work.right-work.left);
   int height=std::min<int>(px(widths[prefs[P::Size]]*9/14),work.bottom-work.top);
-  auto title=preview.empty()? L"LX Music  ·  我的音乐" : L"LX Music  ·  歌单预览（修改仅本次有效）";
+  auto title=preview.empty()? L"LX Music Light  ·  我的音乐" : L"LX Music Light  ·  歌单预览（修改仅本次有效）";
   mainWindow=CreateWindowExW(0,wc.lpszClassName,title,WS_OVERLAPPEDWINDOW|WS_CLIPCHILDREN,
       work.left+(work.right-work.left-width)/2,work.top+(work.bottom-work.top-height)/2,
       width,height,nullptr,nullptr,instance,nullptr);
@@ -2348,7 +2446,7 @@ int run(HINSTANCE instance,int show) {
   pollDownloads();
   activeSource.reset();
   g_shell.shutdown();
-  for (auto font:{normalFont,smallFont,boldFont,titleFont}) DeleteObject(font);
+  for (auto font:{normalFont,smallFont,boldFont,titleFont,compactFont}) DeleteObject(font);
   UnregisterClassW(wc.lpszClassName,instance);
   for (auto brush:{darkBrush,sideBrush,footerBrush,panelBrush}) DeleteObject(brush);
   library.reset();
@@ -2372,7 +2470,7 @@ int WINAPI WinMain(HINSTANCE instance,HINSTANCE,LPSTR,int show) {
     if (Gdiplus::GdiplusStartup(&token,&gdip,nullptr)!=Gdiplus::Ok) throw std::runtime_error("无法初始化图形组件");
     result=run(instance,show);
   } catch (const std::exception& error) {
-    MessageBoxW(nullptr,toWide(error.what()).c_str(),L"LX Music",MB_ICONERROR);
+    MessageBoxW(nullptr,toWide(error.what()).c_str(),L"LX Music Light",MB_ICONERROR);
   }
   if (token) Gdiplus::GdiplusShutdown(token);
   if (SUCCEEDED(hr)) CoUninitialize();

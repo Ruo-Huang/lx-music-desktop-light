@@ -10,7 +10,7 @@ namespace lx::platform {
 // Only the UI thread owns the job list and applies results. Superseded results are discarded.
 class UiJobs {
  public:
-  enum class Kind { Search, Playback, Import, Cover, Lyrics };
+  enum class Kind { Search, Playback, Import, Cover, Lyrics, Wallpaper, Count };
   using Result=std::function<void()>;
   using Work=std::function<Result(std::stop_token)>;
   using Failed=std::function<void(const std::string&)>;
@@ -63,7 +63,7 @@ class UiJobs {
   }
  private:
   void launch(Kind kind,Work work,Failed failed) {
-    jobs_.reserve(10); // Two running jobs per kind, allocated before starting any thread.
+    jobs_.reserve(2*static_cast<std::size_t>(Kind::Count)); // Two running jobs per kind, allocated before starting any thread.
     std::stop_source source;
     auto task=std::async(std::launch::async,std::move(work),source.get_token());
     jobs_.push_back({kind,std::move(source),std::move(task),std::move(failed)});

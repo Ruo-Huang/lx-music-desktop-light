@@ -6,7 +6,7 @@
 #include "core/playlist.h"
 
 namespace lx::platform {
-enum class Pick { Backup, Audio, Directory, Script, Destination, LogDirectory };
+enum class Pick { Backup, Audio, Directory, Script, Destination, LogDirectory, Wallpaper };
 std::vector<std::filesystem::path> chooseFiles(HWND parent, Pick kind);
 bool chooseSourceOrder(HWND parent,std::vector<std::string>& names);
 std::wstring chooseName(HWND parent, const std::wstring& current = {});

@@ -1,5 +1,6 @@
 #include "windows_shell.h"
 #ifdef _WIN32
+#include "light_icon.h"
 #include <algorithm>
 namespace lx::platform {
 namespace {
@@ -170,10 +171,11 @@ HWND WindowsShell::createLyrics(HWND main) {
   WNDCLASSW wc{};
   wc.hInstance=GetModuleHandleW(nullptr);
   wc.lpfnWndProc=lyricsProc;
+  wc.hIcon=lightIcon(GetSystemMetrics(SM_CXICON));
   wc.lpszClassName=cls;
   wc.hCursor=LoadCursorW(nullptr,IDC_ARROW);
   RegisterClassW(&wc);
-  lyrics_=CreateWindowExW(WS_EX_LAYERED|WS_EX_TOPMOST|WS_EX_TOOLWINDOW|WS_EX_NOACTIVATE,cls,L"LX Music Lyrics",WS_POPUP,0,0,1,1,nullptr,nullptr,wc.hInstance,this);
+  lyrics_=CreateWindowExW(WS_EX_LAYERED|WS_EX_TOPMOST|WS_EX_TOOLWINDOW|WS_EX_NOACTIVATE,cls,L"LX Music Light · 桌面歌词",WS_POPUP,0,0,1,1,nullptr,nullptr,wc.hInstance,this);
   SetLayeredWindowAttributes(lyrics_,keyColor,220,LWA_COLORKEY|LWA_ALPHA);
   return lyrics_;
 }
@@ -184,8 +186,8 @@ bool WindowsShell::initialize(HWND main) {
   tray_.uID=1;
   tray_.uFlags=NIF_MESSAGE|NIF_ICON|NIF_TIP;
   tray_.uCallbackMessage=WM_APP+20;
-  tray_.hIcon=LoadIconW(nullptr,IDI_APPLICATION);
-  lstrcpyW(tray_.szTip,L"LX Music Native");
+  tray_.hIcon=lightIcon(GetSystemMetrics(SM_CXSMICON));
+  lstrcpyW(tray_.szTip,L"LX Music Light");
   CoCreateInstance(CLSID_TaskbarList,nullptr,CLSCTX_INPROC_SERVER,IID_PPV_ARGS(&taskbar_));
   if(taskbar_){taskbar_->HrInit();
   THUMBBUTTON buttons[3]{};

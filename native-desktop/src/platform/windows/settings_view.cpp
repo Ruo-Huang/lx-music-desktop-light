@@ -5,7 +5,7 @@
 namespace lx::platform {
 namespace {
 constexpr auto white=RGB(255,255,255), green=RGB(30,155,106), ink=RGB(42,62,56),
-  light=RGB(234,247,240), hoverColor=RGB(242,249,246), gray=RGB(102,124,115);
+  light=RGB(234,247,240), hoverColor=RGB(242,249,246);
 std::wstring keyText(int key) {
   if (!key) return L"未设置";
   std::wstring text;
@@ -82,8 +82,10 @@ void SettingsView::paint() {
     hits.push_back({r,id,value});
     return int(hits.size())-1==hover;
   };
+  const auto gray=wallpaper.image ? RGB(49,70,63) : RGB(102,124,115);
   hits.clear();
   box(client,white);
+  wallpaper.paint(dc,*prefs,window);
   box(rect(0,0,side,h),RGB(247,251,249));
   for (int i=0;i<int(sections.size());++i) {
     int y=6+46*i;
@@ -104,7 +106,29 @@ void SettingsView::paint() {
     bool enabled=e.parent==P::Count || p[e.parent];
     auto color=enabled ? ink : RGB(164,176,172);
     int indent=e.parent==P::Count ? 0 : 22;
-    if (lyricScale(id) || lyricColor(id)) {
+    if (id==P::WallpaperOpacity && !wallpaper.image) continue;
+    if (id==P::Wallpaper) {
+      y+=6;
+      text(rect(x,y,span,28),e.label,small,gray);
+      y+=31;
+      auto pick=rect(x,y,110,36);
+      bool hot=!importing && hit(pick,i,0);
+      box(pick,hot ? RGB(18,130,88) : green);
+      text(pick,importing ? L"导入中…" : wallpaper.image ? L"更换图片" : L"导入图片",font,white,DT_CENTER);
+      int offset=120;
+      if (wallpaper.image || importing || !wallpaperError.empty()) {
+        auto reset=rect(x+offset,y,110,36);
+        box(reset,hit(reset,i,1)?RGB(212,239,224):light);
+        text(reset,importing ? L"取消" : L"恢复默认",font,green,DT_CENTER);
+        offset+=120;
+      }
+      if (span-offset>=180) text(rect(x+offset+6,y,span-offset-6,36),L"JPG / PNG / BMP · 最大 32 MB",small,gray);
+      y+=46;
+      if (!wallpaperError.empty()) {
+        text(rect(x,y,span,30),wallpaperError,small,RGB(166,65,29));
+        y+=30;
+      }
+    } else if (lyricScale(id) || lyricColor(id)) {
       text(rect(x,y,120,38),e.label,font,ink);
       int start=x+std::min(144,span-150);
       auto button=[&](int dx,int width,const std::wstring& caption,int value) {

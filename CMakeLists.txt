@@ -105,12 +105,16 @@ if(WIN32)
     native-desktop/src/platform/windows/now_playing.cpp
     native-desktop/src/platform/windows/playback_log.cpp
     native-desktop/src/platform/windows/preferences.cpp
+    native-desktop/src/platform/windows/wallpaper.cpp
     native-desktop/src/platform/windows/settings_view.cpp
     native-desktop/src/platform/windows/detail_view.cpp
     native-desktop/src/online/runtime.cpp native-desktop/src/online/transport.cpp
     native-desktop/src/audio/stream_player.cpp)
   target_link_libraries(lx_core PRIVATE propsys shell32 ole32 uuid lx_js winhttp bcrypt crypt32 ws2_32 mfplay mfuuid)
   enable_language(RC)
+  set_source_files_properties(native-desktop/src/platform/windows/dialogs.rc PROPERTIES
+    INCLUDE_DIRECTORIES "${CMAKE_CURRENT_SOURCE_DIR}/native-desktop/src/platform/windows"
+    OBJECT_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/native-desktop/src/platform/windows/lx_light.ico")
   add_executable(lx-music WIN32
     native-desktop/src/app/main.cpp
     native-desktop/src/platform/windows/win32_app.cpp

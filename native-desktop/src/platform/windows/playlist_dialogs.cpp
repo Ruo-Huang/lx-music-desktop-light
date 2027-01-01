@@ -24,7 +24,7 @@ INT_PTR CALLBACK nameProc(HWND dlg, UINT msg, WPARAM wp, LPARAM lp) {
     wchar_t value[129]{};
     GetDlgItemTextW(dlg,102,value,129);
     if (std::wstring(value).find_first_not_of(L" \t\r\n　") == std::wstring::npos) {
-      MessageBoxW(dlg,L"请输入歌单名称。",L"LX Music",MB_ICONINFORMATION);
+      MessageBoxW(dlg,L"请输入歌单名称。",L"LX Music Light",MB_ICONINFORMATION);
       return TRUE;
     }
     *reinterpret_cast<std::wstring*>(GetWindowLongPtrW(dlg,DWLP_USER)) = value;
@@ -57,6 +57,10 @@ std::vector<std::filesystem::path> chooseFiles(HWND parent, Pick kind) {
     options |= FOS_PICKFOLDERS;
     dialog->SetTitle(kind==Pick::Directory ? L"添加文件夹中的歌曲（包含子目录）" :
                      kind==Pick::LogDirectory ? L"选择播放日志目录" : L"选择音频保存目录");
+  } else if (kind==Pick::Wallpaper) {
+    const COMDLG_FILTERSPEC pictures{L"图片 (JPG、PNG、BMP)",L"*.jpg;*.jpeg;*.png;*.bmp"};
+    dialog->SetTitle(L"导入软件背景图片");
+    require(dialog->SetFileTypes(1,&pictures));
   } else if (kind==Pick::Script) {
     const COMDLG_FILTERSPEC script{L"洛雪自定义音源",L"*.js"};
     dialog->SetTitle(L"导入可信的自定义音源");

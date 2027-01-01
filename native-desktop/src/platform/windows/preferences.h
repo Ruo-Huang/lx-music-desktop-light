@@ -11,7 +11,7 @@ constexpr UINT changePreference=WM_APP+24;
 enum class Section { General, Player, Detail, Desktop, Download, Keys };
 inline constexpr std::array sections{L"基本设置",L"播放设置",L"播放详情页",L"桌面歌词",L"下载设置",L"快捷键设置"};
 enum class Pref {
-  Animation, RandomEffect, Fullscreen, ToTray, Timer, Size, FontSize, Font, NetCover, NetLyrics, LogDirectory, LogHistory, LogDuration,
+  Animation, RandomEffect, Fullscreen, ToTray, Wallpaper, WallpaperOpacity, Timer, Size, FontSize, Font, NetCover, NetLyrics, LogDirectory, LogHistory, LogDuration,
   AutoPlay, Awake, Resume, ClearPlayed, Translation, Roman, Swap, SkipErrors, Traditional,
   Karaoke, Progress, Channels, PauseDevice, Quality, PlayFallback,
   Zoom, Delay, Drag, Align,
@@ -33,6 +33,8 @@ inline const Entry preferences[]{
   {"ui.random",L"弹出层随机动画",0,{},P::Animation},
   {"ui.fullscreen",L"以全屏模式启动"},
   {"ui.tray",L"关闭窗口时最小化到系统托盘"},
+  {"",L"软件背景"},
+  {"ui.wallpaperOpacity",L"背景图片不透明度",1,{L"10%",L"20%",L"30%",L"40%"}},
   {"",L"定时暂停"},
   {"ui.size",L"窗口尺寸",2,{L"更小",L"小",L"中",L"大",L"更大",L"超大",L"巨大"}},
   {"ui.fontSize",L"字体大小",2,{L"更小",L"小",L"标准",L"大",L"更大",L"非常大"}},

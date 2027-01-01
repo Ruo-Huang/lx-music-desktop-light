@@ -1,5 +1,6 @@
 #pragma once
 #include "preferences.h"
+#include "wallpaper.h"
 #include "window_layout.h"
 
 namespace lx::platform {
@@ -11,7 +12,9 @@ class SettingsView {
   HFONT font{},heading{},small{};
   int dpi=96,section=0,capture=-1;
   ULONGLONG deadline{};
-  bool logError{};
+  bool logError{},importing{};
+  Wallpaper wallpaper;
+  std::wstring wallpaperError;
   std::array<bool,int(Action::Count)> conflicts{};
   void create(HWND parent,Preferences& settings);
   void refresh();

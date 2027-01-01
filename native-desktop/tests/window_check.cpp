@@ -7,7 +7,7 @@
 static void require(bool ok,const char* detail) {
   if (!ok) throw std::runtime_error(detail);
 }
-static void snapshot(const wchar_t* name,HWND window=mainWindow) {
+static COLORREF snapshot(const wchar_t* name,HWND window=mainWindow,POINT sample={}) {
   RedrawWindow(window,nullptr,nullptr,RDW_INVALIDATE|RDW_UPDATENOW|RDW_ALLCHILDREN);
   RECT r{};GetClientRect(window,&r);
   HDC dc=GetDC(window),buffer=CreateCompatibleDC(dc);
@@ -15,6 +15,7 @@ static void snapshot(const wchar_t* name,HWND window=mainWindow) {
   auto old=SelectObject(buffer,bitmap);
   if (window==mainWindow) require(PrintWindow(window,buffer,PW_CLIENTONLY|PW_RENDERFULLCONTENT),"print test window");
   else SendMessageW(window,WM_PRINTCLIENT,reinterpret_cast<WPARAM>(buffer),PRF_CLIENT);
+  auto color=GetPixel(buffer,sample.x,sample.y);
   SelectObject(buffer,old);
   CLSID png{0x557cf406,0x1a04,0x11d3,{0x9a,0x73,0,0,0xf8,0x1e,0xf3,0x2e}};
   {
@@ -24,7 +25,9 @@ static void snapshot(const wchar_t* name,HWND window=mainWindow) {
   DeleteObject(bitmap);
   DeleteDC(buffer);
   ReleaseDC(window,dc);
+  return color;
 }
+#include "wallpaper_check.h"
 static void verifySources(int port) {
   require(FindResourceW(nullptr,MAKEINTRESOURCEW(120),RT_DIALOG)!=nullptr,"source order resource");
   const std::vector<std::string> order{"z.js","a.js","c.js"};
@@ -201,6 +204,9 @@ static void verifyPlayback() {
     SendMessageW(mainWindow,WM_LBUTTONDOWN,MK_LBUTTON,MAKELPARAM(px(b.x+10),px(b.y+10)));
     UpdateWindow(mainWindow);
   };
+  snapshot(L"light-details.png");
+  changeSetting(P::Wallpaper,1);
+  require(!settings.wallpaper.image && library->option(Wallpaper::key).empty(),"restore default background");
   snapshot(L"details.png");
   require(detail.lineAt(frame.lyrics.x+5,frame.lyrics.y+frame.lyrics.h/2)==3,"visible lyric row");
   require(lyricText(g_lyrics,prefs,3)==std::wstring(verses[3])+L"\r\n"+translations[3] &&
@@ -360,6 +366,7 @@ int main(int argc,char** argv) try {
   SetWindowTextW(controls[Play],L"暂停");
   SendMessageW(controls[Seek],TBM_SETPOS,TRUE,370);
   snapshot(L"library.png");
+  verifyWallpaper();
   SendMessageW(controls[Mode],WM_MOUSEMOVE,0,0);
   require(fly==Mode && IsWindowVisible(controls[ModeStop]),"open modes");
   snapshot(L"modes.png");
@@ -475,7 +482,12 @@ int main(int argc,char** argv) try {
   changeSetting(P::NetCover,0);
   changeSetting(P::NetLyrics,0);
   changeSetting(P::AutoPlay,0);
-  if (argc>1 && std::string(argv[1])=="--stress") stressPlayback();
+  if (argc>1 && std::string(argv[1])=="--stress") {
+    awaitWallpaper(L"window-bg.png");
+    require(bool(settings.wallpaper.image),"wallpaper during stress");
+    stressPlayback();
+    changeSetting(P::Wallpaper,1);
+  }
   library->setOption("player.last",activeList+"|"+songs.front().id+"|3");
   restorePlayback();
   require(current && pendingSeek==3 && !player.sampleRate(),"restore without autoplay");

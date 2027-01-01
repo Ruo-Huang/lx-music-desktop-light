@@ -63,7 +63,7 @@ void copyText(HWND owner,const std::wstring& text) {
   throw std::runtime_error("无法写入剪贴板，请稍后再试");
 }
 void DetailView::paint(HDC dc,const Layout& layout,int dpi,HFONT normal,HFONT small,HFONT bold,HFONT title,
-                       HBITMAP cover,const std::array<std::wstring,3>& fields,const Lyrics& lyrics,
+                       HBITMAP cover,bool customBackground,const std::array<std::wstring,3>& fields,const Lyrics& lyrics,
                        const Preferences& prefs,int active,size_t sung,bool dragging,const wchar_t* empty) {
   const DetailLayout frame(layout);
   int x=Layout::rail,w=layout.right+20-x,h=layout.footer-5;
@@ -78,7 +78,10 @@ void DetailView::paint(HDC dc,const Layout& layout,int dpi,HFONT normal,HFONT sm
     DrawTextW(dc,value.c_str(),-1,&rect,DT_NOPREFIX|DT_END_ELLIPSIS|DT_SINGLELINE|DT_VCENTER|align);
     SelectObject(dc,old);
   };
-  constexpr auto accent=RGB(21,133,91),ink=RGB(42,64,56),muted=RGB(92,113,105);
+  constexpr auto ink=RGB(42,64,56);
+  const auto accent=customBackground ? RGB(0,94,65) : RGB(21,133,91);
+  const auto muted=customBackground ? RGB(51,72,65) : RGB(92,113,105);
+  const auto faded=customBackground ? RGB(74,97,89) : RGB(143,157,151);
   auto pill=[&](Box b,COLORREF color,int radius=9) {
     auto oldPen=SelectObject(dc,GetStockObject(NULL_PEN));
     auto oldBrush=SelectObject(dc,GetStockObject(DC_BRUSH));
@@ -95,9 +98,11 @@ void DetailView::paint(HDC dc,const Layout& layout,int dpi,HFONT normal,HFONT sm
     // Draw directly from the same thumbnail as the player bar. Converting the
     // bitmap and applying a GDI+ color matrix on every lyric tick is expensive.
     const int side=std::min(bmp.bmWidth,bmp.bmHeight);
-    int sw=std::max(1,side*w/std::max(w,h)),sh=std::max(1,side*h/std::max(w,h));
-    GdiAlphaBlend(dc,area.left,area.top,area.right-area.left,area.bottom-area.top,src,
-                  (bmp.bmWidth-sw)/2,(bmp.bmHeight-sh)/2,sw,sh,{AC_SRC_OVER,0,22,0});
+    if (!customBackground) {
+      int sw=std::max(1,side*w/std::max(w,h)),sh=std::max(1,side*h/std::max(w,h));
+      GdiAlphaBlend(dc,area.left,area.top,area.right-area.left,area.bottom-area.top,src,
+                    (bmp.bmWidth-sw)/2,(bmp.bmHeight-sh)/2,sw,sh,{AC_SRC_OVER,0,22,0});
+    }
     auto r=bounds(art);
     int state=SaveDC(dc);
     if (state) {
@@ -177,7 +182,7 @@ void DetailView::paint(HDC dc,const Layout& layout,int dpi,HFONT normal,HFONT sm
       SelectObject(dc,old);
     };
     bool karaoke=i==center && !dragging && !line.words.empty();
-    auto tint=i==center?accent:abs(i-center)>1?RGB(143,157,151):muted;
+    auto tint=i==center?accent:abs(i-center)>1?faded:muted;
     Box main{region.x,top,region.w,a};
     draw(main,value,font,karaoke?ink:tint);
     if (karaoke && sung) {
