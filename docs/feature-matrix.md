@@ -1,6 +1,6 @@
 # Windows 原生功能矩阵
 
-适用版本为原生 v5.3。本页列出当前能做什么，具体测试见[验收记录](native-validation.md)，优先级见[改进路线](native-roadmap.md)。
+适用版本为原生 v5.4。本页列出当前能做什么，具体测试见[验收记录](native-validation.md)，优先级见[改进路线](native-roadmap.md)。
 
 | 能力 | 当前可用范围 | 限制或待验证项 |
 |---|---|---|

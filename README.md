@@ -4,7 +4,7 @@
 
 这是洛雪音乐桌面版的 Windows 原生重构分支。主窗口、播放、歌单和下载都在一个原生进程中运行。启动和构建原生版无需 Electron、Chromium、WebView 或 Node.js。脚本音源由进程内的 QuickJS-ng 按需加载。
 
-[快速上手](#快速上手) · [总体架构](#总体架构) · [实现路径](#实现路径) · [本地构建](#本地构建) · [版本改进日志](docs/native-roadmap.md#版本改进日志) · [稳定性检查](docs/native-stability.md) · [原生使用手册](native-desktop/README.md) · [原版 README](#原版洛雪音乐桌面版-readme)
+[快速上手](#快速上手) · [总体架构](#总体架构) · [实现路径](#实现路径) · [本地构建](#本地构建) · [版本改进日志](docs/native-roadmap.md#版本改进日志) · [双窗口实播与内存](docs/native-soak-v5.4.md) · [稳定性检查](docs/native-stability.md) · [原生使用手册](native-desktop/README.md) · [原版 README](#原版洛雪音乐桌面版-readme)
 
 ![原生版设置页面，左侧为四个主入口和六组设置，底部为常驻播放栏](docs/images/native-settings-v5.png)
 

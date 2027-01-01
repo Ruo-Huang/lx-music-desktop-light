@@ -282,6 +282,17 @@ void verifyPlayback(const fs::path& path) {
   for (int i=0;i<50 && !player.ended() && !player.failed();++i) Sleep(100);
   require(player.ended() && !player.failed(),"natural end");
   require(player.playedMs()>played+500 && player.playedMs()<played+2500,"listening time excludes seeking");
+  // Reopen directly from a completed track, then from an explicit stop.
+  for (bool fullStop:{false,true}) {
+    if (fullStop) {
+      player.stop();
+      require(!player.sampleRate() && !player.playedMs() && !player.ended(),"clear track state");
+    }
+    require(player.start(path,&reason),"restart after playback");
+    for (int i=0;i<100 && !player.playedMs();++i) Sleep(10);
+    require(!player.failed() && !player.ended() && player.playedMs()>0,"reopened audio clock");
+  }
+  player.stop();
   if (path.extension()==".flac") {
     MediaDecoder decoder;
     AudioBlock block;

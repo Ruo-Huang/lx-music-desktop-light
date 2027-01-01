@@ -1,6 +1,6 @@
 # Windows 11 桌面操作与复测
 
-原生 v5.3 使用 Win32 和 GDI+。四个主入口和底栏操作见[原生手册](../native-desktop/README.md)。[验收表](native-validation.md)区分已通过的自动化检查和仍需实机验证的交互。
+原生 v5.4 使用 Win32 和 GDI+。四个主入口和底栏操作见[原生手册](../native-desktop/README.md)。[验收表](native-validation.md)区分已通过的自动化检查和仍需实机验证的交互。
 
 | 位置 | 当前操作 | 人工复测要点 |
 |---|---|---|
