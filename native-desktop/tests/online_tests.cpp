@@ -373,6 +373,19 @@ int main(int argc,char** argv) try {
   db.setOption("online.script."+script.name,script.code);
   db.setOption("online.name",script.name);
   check(db.sourceNames()==std::vector<std::string>{script.name},"stored script");
+  db.setOption("online.script.A.js","a");
+  db.setOption("online.script.乙.js","b");
+  check(db.sourceNames().front()==script.name,"old preferred source remains first");
+  std::vector<std::string> priority{"乙.js",script.name,"A.js"};
+  db.setSourceOrder(priority);
+  check(db.option("online.name")==priority.front() && db.sourceNames()==priority,"priority order");
+  reject([&]{db.setSourceOrder({"A.js","A.js",script.name});});
+  db.removeSource("乙.js");
+  check(db.option("online.name")==script.name,"removing primary promotes backup");
+  db.setOption("online.name","");
+  db.setSourceOrder({"A.js",script.name});
+  check(db.option("online.name").empty(),"reorder does not enable disabled sources");
+  db.removeSource("A.js");
   db.removeSource(script.name);
   check(db.option("online.name").empty() && db.sourceNames().empty(),"removed script");
   auto result=resolve(script,raw,"auto",[](const auto& req){

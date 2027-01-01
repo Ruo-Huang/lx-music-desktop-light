@@ -34,7 +34,12 @@ void Preferences::load(storage::PlaylistStore& db) {
     } else if (P(i)==P::Quality) {
       auto it=std::find(qualities.begin(),qualities.end(),v);
       if (it!=qualities.end()) values[i]=int(it-qualities.begin());
-    } else parse(v,e.choices.empty() ? 1 : int(e.choices.size())-1,values[i]);
+    } else if (lyricScale(P(i))) {
+      int n=0;
+      parse(v,lyricMax(P(i)),n);
+      if (n>=lyricMin(P(i))) values[i]=n;
+    } else if (lyricColor(P(i))) parse(v,0xffffff,values[i]);
+    else parse(v,e.choices.empty() ? 1 : int(e.choices.size())-1,values[i]);
   }
   for (int i=0;i<int(keys.size());++i) parse(db.option(keyName(i)),0xfff,keys[i]);
 }

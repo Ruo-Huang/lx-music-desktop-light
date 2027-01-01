@@ -58,12 +58,13 @@ CoverImage decode(const std::string& bytes) {
     Gdiplus::Bitmap original(stream);
     auto w=original.GetWidth(),h=original.GetHeight();
     if (w && h && w<=4096 && h<=4096) {
-      Gdiplus::Bitmap thumb(144,144);
+      int edge=int(std::min({w,h,384u}));
+      Gdiplus::Bitmap thumb(edge,edge);
       {
         Gdiplus::Graphics g(&thumb);
         g.SetInterpolationMode(Gdiplus::InterpolationModeHighQualityBicubic);
         int side=static_cast<int>(std::min(w,h));
-        g.DrawImage(&original,Gdiplus::Rect(0,0,144,144),(w-side)/2,(h-side)/2,side,side,Gdiplus::UnitPixel);
+        g.DrawImage(&original,Gdiplus::Rect(0,0,edge,edge),(w-side)/2,(h-side)/2,side,side,Gdiplus::UnitPixel);
       }
       thumb.GetHBITMAP(Gdiplus::Color(255,255,255),&result);
     }
@@ -76,7 +77,7 @@ CoverImage embedded(const fs::path& path) {
   if (SUCCEEDED(CoInitializeEx(nullptr,COINIT_MULTITHREADED))) {
     IShellItemImageFactory* factory{};
     if (SUCCEEDED(SHCreateItemFromParsingName(path.c_str(),nullptr,IID_PPV_ARGS(&factory)))) {
-      factory->GetImage({144,144},SIIGBF_THUMBNAILONLY,&image);
+      factory->GetImage({384,384},SIIGBF_THUMBNAILONLY,&image);
       factory->Release();
     }
     CoUninitialize();
@@ -160,7 +161,7 @@ CoverImage loadCover(const core::Track& song,bool allowNetwork,std::stop_token s
       auto meta=get("https://music.163.com/api/song/detail/?ids=%5B"+id+"%5D",stop);
       auto url=field(meta,"$.songs[0].album.picUrl");
       if (!url.empty()) {
-        if (url.find('?')==url.npos) url+="?param=180y180";
+        if (url.find('?')==url.npos) url+="?param=384y384";
         if (auto image=artwork(url)) return image;
       }
     }

@@ -6,13 +6,14 @@
 static void require(bool ok,const char* detail) {
   if (!ok) throw std::runtime_error(detail);
 }
-static void snapshot(const wchar_t* name) {
-  RedrawWindow(mainWindow,nullptr,nullptr,RDW_INVALIDATE|RDW_UPDATENOW|RDW_ALLCHILDREN);
-  RECT r{};GetClientRect(mainWindow,&r);
-  HDC dc=GetDC(mainWindow),buffer=CreateCompatibleDC(dc);
+static void snapshot(const wchar_t* name,HWND window=mainWindow) {
+  RedrawWindow(window,nullptr,nullptr,RDW_INVALIDATE|RDW_UPDATENOW|RDW_ALLCHILDREN);
+  RECT r{};GetClientRect(window,&r);
+  HDC dc=GetDC(window),buffer=CreateCompatibleDC(dc);
   HBITMAP bitmap=CreateCompatibleBitmap(dc,r.right,r.bottom);
   auto old=SelectObject(buffer,bitmap);
-  require(PrintWindow(mainWindow,buffer,PW_CLIENTONLY|PW_RENDERFULLCONTENT),"print test window");
+  if (window==mainWindow) require(PrintWindow(window,buffer,PW_CLIENTONLY|PW_RENDERFULLCONTENT),"print test window");
+  else SendMessageW(window,WM_PRINTCLIENT,reinterpret_cast<WPARAM>(buffer),PRF_CLIENT);
   SelectObject(buffer,old);
   CLSID png{0x557cf406,0x1a04,0x11d3,{0x9a,0x73,0,0,0xf8,0x1e,0xf3,0x2e}};
   {
@@ -21,7 +22,113 @@ static void snapshot(const wchar_t* name) {
   }
   DeleteObject(bitmap);
   DeleteDC(buffer);
-  ReleaseDC(mainWindow,dc);
+  ReleaseDC(window,dc);
+}
+static void verifySources(int port) {
+  require(FindResourceW(nullptr,MAKEINTRESOURCEW(120),RT_DIALOG)!=nullptr,"source order resource");
+  const std::vector<std::string> order{"z.js","a.js","c.js"};
+  for (auto& name:order) library->setOption("online.script."+name,"throw Error('fixture "+name+"')");
+  library->setSourceOrder(order,true);
+  require(sourceOrder(true)==order && sourceOrder(false)==std::vector<std::string>{order[0]},"shared source order");
+  Track t{"search:test","测试","","","","","song","wy",R"({"id":"wy_7","name":"test","source":"wy","meta":{"songId":7}})"};
+  auto oldMode=playMode;
+  playMode=PlayMode::None;
+  auto wait=[&]{
+    for (int i=0;i<500 && !lastFailure;++i) {
+      MSG msg{};
+      while (PeekMessageW(&msg,nullptr,0,0,PM_REMOVE)) {TranslateMessage(&msg);DispatchMessageW(&msg);}
+      tick(); Sleep(5);
+    }
+    require(lastFailure.has_value(),"failed source exhaustion");
+    return lastFailure->details;
+  };
+  playTrack(t,"@search");
+  auto report=wait();
+  auto first=report.find(L"fixture z.js"),second=report.find(L"fixture a.js"),last=report.find(L"fixture c.js");
+  require(first<second && second<last && last!=std::wstring::npos,"resolution failure follows saved order");
+  // Enter the auto-skip interval and manually switch to a different first choice.
+  auto oldSkip=prefs[P::SkipErrors];
+  changeSetting(P::SkipErrors,1);
+  playMode=PlayMode::ListLoop;
+  playTrack(t,"@search");
+  wait();
+  require(skipAt && failedIds.contains(t.id),"auto-skip pending");
+  library->setSourceOrder({order[1],order[2],order[0]},true);
+  playMode=PlayMode::None;
+  retryPlayback();
+  require(!skipAt && current && !failedIds.contains(t.id),"manual retry clears auto-skip");
+  auto retried=wait();
+  require(retried.find(L"fixture a.js")<retried.find(L"fixture z.js"),"retry starts at selected source");
+  library->setSourceOrder(order,true);
+  changeSetting(P::SkipErrors,oldSkip);
+  changeSetting(P::PlayFallback,0);
+  playTrack(t,"@search");
+  require(wait().find(L"fixture a.js")==std::wstring::npos,"single source mode");
+  changeSetting(P::PlayFallback,1);
+  playTrack(t,"@search");
+  resetPlayer();
+  jobs.shutdown();
+  tick();
+  require(!current && !lastFailure && !sourcePlan.next,"cancellation is not a fallback");
+  if (port>0) {
+    // Exercise a real Windows stream failure independently of script URL validation.
+    current=t;
+    playingList="@search";
+    sourcePlan={order,1,t.onlineJson,"auto",{}};
+    std::wstring url=L"http://127.0.0.1:"+std::to_wstring(port)+L"/missing";
+    require(stream.start(url,0),"begin 404 stream");
+    auto errors=wait();
+    require(errors.find(L"fixture a.js")!=std::wstring::npos && errors.find(L"fixture c.js")!=std::wstring::npos &&
+            errors.find(L"fixture z.js")==std::wstring::npos,"continue with next script after stream failure");
+  }
+  auto target=lists.front().id;
+  require(storeInList(t,target) && !storeInList(t,target),"add search result to specific list and deduplicate");
+  auto saved=library->tracks(target);
+  require(!saved.empty() && storeInList(saved.back(),lists.back().id),"copy saved track to other list");
+  for (auto& name:order) library->removeSource(name);
+  cancelSourceJobs();
+  playMode=oldMode;
+  lastFailure.reset();
+}
+static void verifyDesktop() {
+  auto old=prefs;
+  auto h=g_shell.createLyrics(mainWindow);
+  require(h!=nullptr,"lyric window");
+  prefs[P::Primary]=0;
+  prefs[P::HideFull]=0;
+  g_shell.apply(prefs);
+  SetWindowPos(h,nullptr,-4300,-3000,0,0,SWP_NOACTIVATE|SWP_NOSIZE|SWP_NOZORDER);
+  changeSetting(P::Desktop,1);
+  changeSetting(P::Opacity,80);
+  changeSetting(P::LyricSize,30);
+  changeSetting(P::Unsung,RGB(255,255,254));
+  changeSetting(P::Sung,RGB(102,233,176));
+  changeSetting(P::Shadow,RGB(20,37,33));
+  g_shell.setLyrics(L"第一班车沿着海岸出发",L"The first bus sets off along the coast",5,true,.5,L"天色把远处的山描成浅蓝");
+  g_shell.update(false);
+  BYTE alpha{};
+  require(GetLayeredWindowAttributes(h,nullptr,&alpha,nullptr) && alpha==204,"lyric opacity");
+  RECT r{};GetClientRect(h,&r);
+  auto hover=[&]{SendMessageW(h,WM_MOUSEMOVE,0,MAKELPARAM(24,12));};
+  hover();
+  snapshot(L"desktop-toolbar.png",h);
+  auto click=[&](int i) {
+    hover();
+    SendMessageW(h,WM_LBUTTONUP,0,MAKELPARAM(r.right*(2*i+1)/18,12));
+    MSG msg{};
+    while (PeekMessageW(&msg,mainWindow,changePreference,changePreference,PM_REMOVE)) DispatchMessageW(&msg);
+  };
+  click(3);click(4);click(7);
+  require(prefs[P::LyricSize]==32 && prefs[P::Opacity]==75 && !prefs[P::Top] &&
+          !(GetWindowLongPtrW(h,GWL_EXSTYLE)&WS_EX_TOPMOST),"toolbar size opacity and topmost");
+  click(1);
+  require(prefs[P::Lock] && (GetWindowLongPtrW(h,GWL_EXSTYLE)&WS_EX_TRANSPARENT),"lock click through");
+  changeSetting(P::Lock,0);
+  click(0);
+  require(!IsWindowVisible(h),"close lyrics");
+  g_shell.shutdown();
+  prefs=old;
+  g_shell.apply(prefs);
 }
 static void verifyPlayback() {
   auto dir=fs::current_path();
@@ -37,9 +144,11 @@ static void verifyPlayback() {
   // A generated color swatch tests local cover selection and native bitmap decoding.
   {
     CLSID png{0x557cf406,0x1a04,0x11d3,{0x9a,0x73,0,0,0xf8,0x1e,0xf3,0x2e}};
-    Gdiplus::Bitmap art(80,80);
+    Gdiplus::Bitmap art(480,480);
     {
       Gdiplus::Graphics g(&art);
+      g.ScaleTransform(6,6);
+      g.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
       g.Clear(Gdiplus::Color(39,131,125));
       Gdiplus::SolidBrush sun(Gdiplus::Color(253,208,126));
       g.FillEllipse(&sun,18,12,44,44);
@@ -70,14 +179,50 @@ static void verifyPlayback() {
   changeSetting(P::Drag,1);
   changeSetting(P::Align,0);
   auto mid=layout.footer/2;
-  SendMessageW(mainWindow,WM_LBUTTONDOWN,MK_LBUTTON,MAKELPARAM(400,mid));
-  SendMessageW(mainWindow,WM_MOUSEMOVE,MK_LBUTTON,MAKELPARAM(400,mid-lyricGap));
-  SendMessageW(mainWindow,WM_LBUTTONUP,0,MAKELPARAM(400,mid-lyricGap));
+  SendMessageW(mainWindow,WM_LBUTTONDOWN,MK_LBUTTON,MAKELPARAM(px(760),mid));
+  SendMessageW(mainWindow,WM_MOUSEMOVE,MK_LBUTTON,MAKELPARAM(px(760),mid-lyricGap));
+  SendMessageW(mainWindow,WM_LBUTTONUP,0,MAKELPARAM(px(760),mid-lyricGap));
   Sleep(120);tick();
   require(player.paused() && player.positionFrames()==2*player.sampleRate(),"seek from dragged line");
+  changeSetting(P::Align,1);
+  auto savedLyrics=g_lyrics;
+  g_lyrics.clear();
+  const wchar_t* verses[]={L"海边的小城苏醒了",L"窗前还留着一小片星光",L"街角面包店亮起灯",L"第一班车沿着海岸出发",
+    L"天色把远处的山描成浅蓝",L"白色的浪花追着车窗",L"下一站是晴天"};
+  const wchar_t* translations[]={L"The little town by the sea wakes up",L"A little starlight lingers at the window",
+    L"The corner bakery turns its lights on",L"The first bus sets off along the coast",L"The sky traces the hills in pale blue",
+    L"White waves race the window",L"Next stop, sunshine"};
+  for (int i=0;i<7;++i) g_lyrics.push_back({double(i),verses[i],translations[i],{},{}});
+  detailLine=3;
+  auto frame=DetailLayout(layout);
+  auto action=[&](int i) {
+    auto b=frame.actions[i];
+    SendMessageW(mainWindow,WM_LBUTTONDOWN,MK_LBUTTON,MAKELPARAM(px(b.x+10),px(b.y+10)));
+    UpdateWindow(mainWindow);
+  };
   snapshot(L"details.png");
+  require(detail.lineAt(frame.lyrics.x+5,frame.lyrics.y+frame.lyrics.h/2)==3,"visible lyric row");
+  require(lyricText(g_lyrics,prefs,3)==std::wstring(verses[3])+L"\r\n"+translations[3] &&
+          lyricText(g_lyrics,prefs).ends_with(translations[6]),"current and full lyric copy text");
+  require(detailInfo()[0]==titleOf(song) && detailInfo()[1]==toWide(song.artist) &&
+          detailInfo()[2]==toWide(song.album),"metadata copy fields");
+  action(1);action(2);
+  require(detail.frozen==3 && detail.left,"freeze / left align");
+  tick();
+  require(detail.frozen==3 && detailLine!=3,"frozen display independent of current line");
+  SendMessageW(mainWindow,WM_MOUSEWHEEL,MAKEWPARAM(0,-120),0);
+  require(detail.frozen==4 && player.paused(),"frozen scroll");
+  SetWindowPos(mainWindow,nullptr,-4000,-3000,px(680),px(456),SWP_NOACTIVATE|SWP_NOZORDER);
+  snapshot(L"details-small.png");
+  SetWindowPos(mainWindow,nullptr,-4000,-3000,1100,676,SWP_NOACTIVATE|SWP_NOZORDER);
+  action(1);action(2);
+  require(detail.frozen==-1 && !detail.left,"unfreeze / restore align");
+  action(1);
+  clearMedia();
+  require(detail.frozen<0 && detail.rows.empty(),"discard frozen view on track change");
+  g_lyrics=std::move(savedLyrics);
   command(Status,BN_CLICKED);
-  require(!details && IsWindowVisible(controls[Songs]),"close playback details");
+  require(!details && detail.frozen==-1 && IsWindowVisible(controls[Songs]),"close playback details");
   runAction(Action::Toggle);
   settings.deadline=GetTickCount64()-1;
   tick();
@@ -305,6 +450,7 @@ int main(int argc,char** argv) try {
   SetWindowPos(mainWindow,nullptr,-4000,-3000,680,456,SWP_NOACTIVATE|SWP_NOZORDER);
   snapshot(L"small.png");
   SetWindowPos(mainWindow,nullptr,-4000,-3000,1100,676,SWP_NOACTIVATE|SWP_NOZORDER);
+  verifyDesktop();
   verifyPlayback();
   auto wav=fs::current_path()/"window-sample.wav";
   library->addFiles(activeList,{wav});
@@ -353,6 +499,8 @@ int main(int argc,char** argv) try {
   skipAt=GetTickCount64()-1;tick();
   require(current && current->id!=songs.front().id && player.sampleRate(),"advance after error");
   resetPlayer();
+  jobs.shutdown();
+  verifySources(argc==3 && std::string(argv[1])=="--stream-check"?std::stoi(argv[2]):0);
   jobs.shutdown();
   DestroyWindow(mainWindow);
   library.reset();

@@ -71,6 +71,10 @@ void verifyPreferences(const fs::path& dir) {
     require(!prefs[P::LogHistory] && !prefs[P::LogDuration] && prefs.logDirectory()==fs::temp_directory_path(),"logs default off");
     prefs.logDir=(dir/L"播放记录").wstring();
     prefs[P::LogHistory]=1;
+    for (auto id:{P::Opacity,P::LyricSize,P::Unsung,P::Sung,P::Shadow,P::PlayFallback}) {
+      prefs[id]=lyricColor(id)?RGB(37,94,120):id==P::LyricSize?36:id==P::Opacity?65:0;
+      prefs.save(db,id);
+    }
     prefs[P::Size]=6;
     prefs[P::Quality]=3;
     prefs[P::Resume]=1;
@@ -79,8 +83,14 @@ void verifyPreferences(const fs::path& dir) {
     for (auto key:{P::Size,P::Resume,P::Quality,P::Directory,P::Font,P::LogDirectory,P::LogHistory}) prefs.save(db,key);
     db.setOption(keyName(0),"0");
     db.setOption("download.concurrent","-1");
+    db.setOption("online.script.甲.js","first");
+    db.setOption("online.script.乙.js","second");
+    db.setOption("online.script.丙.js","third");
+    db.setSourceOrder({"甲.js","乙.js","丙.js"},true);
   }
   lx::storage::PlaylistStore db(file);
+  require(db.sourceNames()==std::vector<std::string>{"甲.js","乙.js","丙.js"} &&
+          db.option("online.name")=="甲.js","source ordering persisted after reopening");
   db.setOption("player.lastOnline",R"({"source":"wy","id":"wy_42","name":"test","meta":{"songId":42}})");
   auto song=db.lastOnline();
   require(song.size()==1 && song[0].id=="search:wy_42" && song[0].source=="wy","search track restore");
@@ -89,10 +99,18 @@ void verifyPreferences(const fs::path& dir) {
   require(saved[P::Resume] && saved[P::Size]==6 && saved.font==L"宋体" && saved.dir==dir.wstring() &&
           saved[P::Quality]==3 && !saved.keys[0] && saved[P::Concurrent]==1,"persistence and validation");
   require(saved[P::LogHistory] && !saved[P::LogDuration] && saved.logDirectory()==dir/L"播放记录","log preferences");
+  require(saved[P::Opacity]==65 && saved[P::LyricSize]==36 && !saved[P::PlayFallback] &&
+          saved[P::Unsung]==RGB(37,94,120) && saved[P::Sung]==saved[P::Unsung] &&
+          saved[P::Shadow]==saved[P::Unsung],"lyric styles and fallback persisted");
+  db.setOption("desktop.opacity","0");
+  db.setOption("desktop.size","1024");
+  db.setOption("desktop.shadow","16777216");
   saved.logDir.clear();
   saved.save(db,P::LogDirectory);
   saved.load(db);
   require(saved.logDirectory()==fs::temp_directory_path(),"restore default log folder");
+  require(saved[P::Opacity]==90 && saved[P::LyricSize]==24 &&
+          saved[P::Shadow]==preferences[int(P::Shadow)].initial,"invalid style defaults");
   db.setOption(preferences[int(P::Font)].key,std::string("A\0B",3));
   db.setOption(preferences[int(P::Directory)].key,std::string("\xff",1));
   saved.load(db);

@@ -3,7 +3,6 @@
 #include "window_layout.h"
 
 namespace lx::platform {
-constexpr UINT changePreference=WM_APP+24;
 constexpr UINT captureKey=WM_APP+25;
 class SettingsView {
  public:

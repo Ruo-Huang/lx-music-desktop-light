@@ -7,14 +7,15 @@
 #include "storage/playlist_store.h"
 
 namespace lx::platform {
+constexpr UINT changePreference=WM_APP+24;
 enum class Section { General, Player, Detail, Desktop, Download, Keys };
 inline constexpr std::array sections{L"基本设置",L"播放设置",L"播放详情页",L"桌面歌词",L"下载设置",L"快捷键设置"};
 enum class Pref {
   Animation, RandomEffect, Fullscreen, ToTray, Timer, Size, FontSize, Font, NetCover, NetLyrics, LogDirectory, LogHistory, LogDuration,
   AutoPlay, Awake, Resume, ClearPlayed, Translation, Roman, Swap, SkipErrors, Traditional,
-  Karaoke, Progress, Channels, PauseDevice, Quality,
+  Karaoke, Progress, Channels, PauseDevice, Quality, PlayFallback,
   Zoom, Delay, Drag, Align,
-  Desktop, Lock, HideFull, DimPaused, DesktopDelay, Top, LyricProgress, RefreshTop,
+  Desktop, Lock, Top, Opacity, LyricSize, Unsung, Sung, Shadow, HideFull, DimPaused, DesktopDelay, LyricProgress, RefreshTop,
   Primary, DimHover, SingleLine, DesktopZoom, BoldWord, BoldLine, BoldExtra,
   Downloads, SkipExists, ByList, Directory, Concurrent, Fallback, Filename, EmbedArt, Embed,
   EmbedT, EmbedR, EmbedLX, Lrc, LrcT, LrcR, LrcLX, Encoding, LocalKeys, GlobalKeys, Count
@@ -55,16 +56,22 @@ inline const Entry preferences[]{
   {"player.channels",L"本地播放使用设备最大声道数（下首生效）"},
   {"player.pauseDevice",L"默认输出设备改变时暂停播放"},
   {"online.quality",L"播放与下载音质",0,{L"自动",L"128k",L"320k",L"FLAC",L"FLAC 24bit"}},
+  {"online.playFallback",L"播放失败时按优先级尝试其他已导入的音源",1},
   {"detail.zoom",L"放大当前播放的歌词",1},
   {"detail.delay",L"延迟歌词滚动",1},
   {"detail.drag",L"拖拽歌词调整播放进度"},
   {"detail.align",L"歌词对齐方式",1,{L"居左",L"居中",L"居右"}},
   {"desktop.show",L"显示桌面歌词"},
   {"desktop.lock",L"锁定歌词并允许鼠标穿透"},
+  {"desktop.top",L"使歌词总在其他窗口之上",1},
+  {"desktop.opacity",L"歌词不透明度",90},
+  {"desktop.size",L"歌词字号",24},
+  {"desktop.unsung",L"未播放颜色",RGB(255,255,255)},
+  {"desktop.sung",L"已播放颜色",RGB(70,230,166)},
+  {"desktop.shadow",L"阴影颜色",RGB(22,39,35)},
   {"desktop.hideFull",L"全屏时自动隐藏歌词",1},
   {"desktop.dimPaused",L"暂停时提高歌词透明度",1},
   {"desktop.delay",L"延迟歌词滚动",1},
-  {"desktop.top",L"使歌词总在其他窗口之上",1},
   {"desktop.progress",L"在任务栏上显示当前歌词进度"},
   {"desktop.refresh",L"自动刷新歌词置顶",0,{},P::Top},
   {"desktop.primary",L"不允许歌词窗口拖出主屏幕",1},
@@ -95,6 +102,11 @@ inline const Entry preferences[]{
   {"keys.global",L"启用全局快捷键",1}
 };
 static_assert(std::size(preferences)==int(P::Count));
+constexpr bool lyricColor(P id) {return id>=P::Unsung && id<=P::Shadow;}
+constexpr bool lyricScale(P id) {return id==P::LyricSize || id==P::Opacity;}
+constexpr int lyricMin(P id) {return id==P::LyricSize ? 14 : 10;}
+constexpr int lyricMax(P id) {return id==P::LyricSize ? 60 : 100;}
+constexpr int lyricStep(P id) {return id==P::LyricSize ? 2 : 5;}
 inline constexpr std::array boundaries{P::Animation,P::AutoPlay,P::Zoom,P::Desktop,P::Downloads,P::LocalKeys,P::Count};
 inline constexpr std::array qualities{"auto","128k","320k","flac","flac24bit"};
 enum class Action { Toggle, Prev, Next, Rewind, Forward, Dislike, Focus, Minimize, Exit, Show, Louder, Quieter, Mute, Favorite, Count };

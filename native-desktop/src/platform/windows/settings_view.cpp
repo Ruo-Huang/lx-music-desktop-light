@@ -104,7 +104,31 @@ void SettingsView::paint() {
     bool enabled=e.parent==P::Count || p[e.parent];
     auto color=enabled ? ink : RGB(164,176,172);
     int indent=e.parent==P::Count ? 0 : 22;
-    if (!e.choices.empty() || id==P::Font || id==P::Directory || id==P::LogDirectory || id==P::Timer) {
+    if (lyricScale(id) || lyricColor(id)) {
+      text(rect(x,y,120,38),e.label,font,ink);
+      int start=x+std::min(144,span-150);
+      auto button=[&](int dx,int width,const std::wstring& caption,int value) {
+        auto r=rect(start+dx,y+3,width,32);
+        box(r,hit(r,i,value)?RGB(212,239,224):light);
+        text(r,caption,font,green,DT_CENTER);
+      };
+      if (lyricScale(id)) {
+        button(0,34,L"−",std::max(lyricMin(id),p[id]-lyricStep(id)));
+        text(rect(start+35,y,76,38),std::to_wstring(p[id])+(id==P::Opacity ? L"%" : L" px"),font,ink,DT_CENTER);
+        button(112,34,L"+",std::min(lyricMax(id),p[id]+lyricStep(id)));
+      } else {
+        auto c=p[id];
+        wchar_t hex[12]{};
+        swprintf(hex,12,L"#%02X%02X%02X",GetRValue(c),GetGValue(c),GetBValue(c));
+        auto r=rect(start,y+3,146,32);
+        box(r,hit(r,i,-1)?RGB(212,239,224):light);
+        box(rect(start+9,y+8,22,22),gray);
+        box(rect(start+10,y+9,20,20),c);
+        text(rect(start+40,y,103,38),hex,font,ink);
+      }
+      if (span>=370) button(160,60,L"默认",e.initial);
+      y+=44;
+    } else if (!e.choices.empty() || id==P::Font || id==P::Directory || id==P::LogDirectory || id==P::Timer) {
       y+=6;
       text(rect(x,y,span,28),e.label,small,gray);
       if (id==P::LogDirectory && logError) {

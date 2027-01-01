@@ -245,4 +245,47 @@ std::vector<std::string> chooseDuplicates(HWND parent,const std::vector<core::Tr
   if (result==-1) throw std::runtime_error("无法打开歌单去重窗口");
   return view.selected;
 }
+namespace {
+INT_PTR CALLBACK sourceOrderProc(HWND dialog,UINT msg,WPARAM wp,LPARAM lp) try {
+  if (msg==WM_INITDIALOG) SetWindowLongPtrW(dialog,DWLP_USER,lp);
+  auto names=reinterpret_cast<std::vector<std::string>*>(GetWindowLongPtrW(dialog,DWLP_USER));
+  if (!names || (msg!=WM_COMMAND && msg!=WM_INITDIALOG)) return FALSE;
+  int count=int(names->size()),action=LOWORD(wp);
+  HWND box=GetDlgItem(dialog,121);
+  bool init=msg==WM_INITDIALOG;
+  int row=init ? 0 : int(SendMessageW(box,LB_GETCURSEL,0,0));
+  if (!init && (action==IDOK || action==IDCANCEL)) {EndDialog(dialog,action);return TRUE;}
+  if (row<0 || row>=count) return FALSE;
+  if (init || (action>=122 && action<=125)) {
+    if (!init) {
+      int target=action==122 ? 0 : action==123 ? row-1 : action==124 ? row+1 : count-1;
+      if (target<0 || target>=count) return TRUE;
+      while (row!=target) {
+        int next=row+(target<row?-1:1);
+        std::swap((*names)[row],(*names)[next]);
+        row=next;
+      }
+    }
+    SendMessageW(box,LB_RESETCONTENT,0,0);
+    for (int i=0;i<count;++i) {
+      auto label=std::to_wstring(i+1)+L"    "+wide((*names)[i]);
+      if (SendMessageW(box,LB_ADDSTRING,0,reinterpret_cast<LPARAM>(label.c_str()))<0) {
+        EndDialog(dialog,-1);return TRUE;
+      }
+    }
+    SendMessageW(box,LB_SETCURSEL,row,0);
+  }
+  for (int id=122;id<=125;++id) EnableWindow(GetDlgItem(dialog,id),id<=123?row>0:row<count-1);
+  return TRUE;
+} catch (...) {EndDialog(dialog,-1);return TRUE;}
+}
+bool chooseSourceOrder(HWND parent,std::vector<std::string>& names) {
+  auto order=names;
+  auto result=DialogBoxParamW(GetModuleHandleW(nullptr),MAKEINTRESOURCEW(120),parent,sourceOrderProc,
+                              reinterpret_cast<LPARAM>(&order));
+  if (result==-1) throw std::runtime_error("无法打开音源排序窗口");
+  if (result!=IDOK || order==names) return false;
+  names=std::move(order);
+  return true;
+}
 }

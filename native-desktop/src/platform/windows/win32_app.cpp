@@ -22,6 +22,7 @@
 #include "storage/playlist_store.h"
 #include "windows_shell.h"
 #include "settings_view.h"
+#include "detail_view.h"
 #include "playback_log.h"
 #include "download_queue.h"
 #include "audio/wasapi_output.h"
@@ -44,6 +45,7 @@ namespace fs = std::filesystem;
 WindowsShell g_shell;
 Preferences prefs;
 SettingsView settings;
+DetailView detail;
 PlaybackLog playbackLog;
 bool details=false,fullscreen=false,keepAwake=false;
 WINDOWPLACEMENT oldPlacement{sizeof(WINDOWPLACEMENT)};
@@ -246,13 +248,14 @@ void updateClock(const std::wstring& label) {
 void showCover(CoverImage image) {
   cover=std::move(image);
   auto rect=bounds(layout.art);
-  InvalidateRect(mainWindow,&rect,FALSE);
+  InvalidateRect(mainWindow,details?nullptr:&rect,FALSE);
 }
 void clearMedia() {
   jobs.cancel(Task::Cover);
   jobs.cancel(Task::Lyrics);
   showCover({});
   g_lyrics.clear();
+  detail.resetSong();
   if (dragLine>=0 && GetCapture()==mainWindow) ReleaseCapture();
   detailLine=dragLine=-1;
   elapsedSeconds=0;
@@ -276,6 +279,14 @@ void refreshCover() {
   } catch (const std::exception&) {showCover({});}
 }
 std::shared_ptr<online::SourceSession> activeSource;
+struct SourcePlan {
+  std::vector<std::string> order;
+  size_t next{};
+  std::string data,quality;
+  std::wstring errors;
+  bool remaining() const {return next<order.size();}
+};
+SourcePlan sourcePlan;
 std::map<std::string,std::weak_ptr<online::SourceSession>> fallbackSources;
 void refreshLyrics(bool force=false) {
   jobs.cancel(Task::Lyrics);
@@ -292,6 +303,7 @@ void refreshLyrics(bool force=false) {
         if (dragLine>=0 && GetCapture()==mainWindow) ReleaseCapture();
         detailLine=dragLine=-1;
         sungChars=0;
+        detail.resetSong();
         g_lyrics=std::move(data);
         if (details) InvalidateRect(mainWindow,nullptr,FALSE);
       };
@@ -319,6 +331,7 @@ void configurePlaybackLog() {
 }
 void resetPlayer() {
   finishPlaybackLog();
+  sourcePlan={};
   skipAt=0;
   pendingSeek=0;
   failedIds.clear();
@@ -341,13 +354,21 @@ std::string quality() {
 
 std::shared_ptr<std::atomic_int> sourceCountdown;
 bool warnedDuration=false;
-std::shared_ptr<online::SourceSession> selectedSource() {
-  if (activeSource) return activeSource;
-  auto name=library->option("online.name");
+std::vector<std::string> sourceOrder(bool fallback) {
+  auto primary=library->option("online.name");
+  if (primary.empty()) throw std::runtime_error("请先在「设置 → 音源设置」导入或启用可信的 LX 音源脚本");
+  auto names=library->sourceNames();
+  if (names.empty() || names.front()!=primary) throw std::runtime_error("请重新选择首选音源");
+  if (!fallback) names.resize(1);
+  return names;
+}
+std::shared_ptr<online::SourceSession> sourceSession(const std::string& name) {
+  if (auto cached=fallbackSources[name].lock()) return cached;
   auto code=library->option("online.script."+name);
-  if (code.empty()) throw std::runtime_error("请先在「设置 → 音源设置」导入可信的 LX 音源脚本");
-  activeSource=std::make_shared<online::SourceSession>(online::Script{name,std::move(code)});
-  return activeSource;
+  if (code.empty()) throw std::runtime_error("音源脚本为空");
+  auto session=std::make_shared<online::SourceSession>(online::Script{name,std::move(code)});
+  fallbackSources[name]=session;
+  return session;
 }
 std::string metadata(const Track& t) {
   auto data=t.onlineJson.empty() ? library->onlineMetadata(t.id) : t.onlineJson;
@@ -358,7 +379,7 @@ float volume() {return SendMessageW(controls[Volume],TBM_GETPOS,0,0)/100.0f;}
 void playbackFailed(const std::wstring& reason) {
   if (activeSource) activeSource->clearCache();
   if (current) {
-    auto name=toWide(library->option("online.name"));
+    auto name=sourcePlan.next ? toWide(sourcePlan.order[sourcePlan.next-1]) : toWide(library->option("online.name"));
     lastFailure=PlaybackFailure{*current,playingList,
         titleOf(*current)+L"  ·  "+platformName(current->source)+L"\n音源文件  "+name+
         L"\n\n"+reason+L"\n\n可从「音源设置」选择已导入的其他可信音源重试。"};
@@ -377,27 +398,62 @@ void playbackFailed(const std::wstring& reason) {
   resetPlayer();
   status(L"播放失败（点击查看）  "+reason);
 }
-void startOnline(const Track& t,const std::string& list) {
+void trySource(std::wstring failure={}) {
+  if (!current) return;
+  if (sourcePlan.order.empty()) { playbackFailed(failure); return; }
+  if (stream.active()) {
+    // A replacement stream belongs to the same play. Keep the accumulated
+    // duration and history entry, but start a fresh media clock.
+    samplePlayback();
+    playbackLog.restartClock();
+    auto pos=stream.positionMs();
+    if (pos) pendingSeek=pos/1000.;
+    stream.stop();
+    clearMedia();
+  }
+  if (!failure.empty() && activeSource) activeSource->clearCache();
+  for (;;) {
+    if (!failure.empty() && sourcePlan.next) {
+      auto name=toWide(sourcePlan.order[sourcePlan.next-1]);
+      sourcePlan.errors+=name+L"  ·  "+failure.substr(0,240)+L"\n";
+    }
+    if (!sourcePlan.remaining() || (sourcePlan.next && !prefs[P::PlayFallback])) {
+      playbackFailed(sourcePlan.errors);
+      return;
+    }
+    auto name=sourcePlan.order[sourcePlan.next++];
+    try {
+      // Load only the attempted script. Failed sessions can be released
+      // immediately unless a download is still using them.
+      activeSource=sourceSession(name);
+      auto label=toWide(name)+L"   "+std::to_wstring(sourcePlan.next)+L"/"+std::to_wstring(sourcePlan.order.size());
+      status(L"正在解析音源   "+label);
+      SetWindowTextW(controls[Play],L"取消");
+      sourceCountdown=std::make_shared<std::atomic_int>(-1);
+      jobs.start(Task::Playback,[script=activeSource,data=sourcePlan.data,q=sourcePlan.quality,
+                                 last=!sourcePlan.remaining(),remaining=sourceCountdown,label](std::stop_token stop) {
+        auto fetch=[stop](const auto& req){return online::request(req,stop);};
+        auto resolved=last ? script->resolvePlayback(data,q,fetch,stop,[remaining](int seconds){remaining->store(seconds);})
+                           : script->resolve(data,q,fetch,stop);
+        online::validateStream(resolved.url);
+        return [url=std::move(resolved.url),label]{
+          if (!stream.start(toWide(url),volume())) throw std::runtime_error("无法打开音频流");
+          status(L"连接音频流   "+label);
+          refreshMedia();
+        };
+      },[](const auto& error){trySource(toWide(error));});
+      return;
+    } catch (const std::exception& e) {failure=toWide(e.what());}
+  }
+}
+void startOnline(const Track& t) {
   warnedDuration=false;
-  auto script=selectedSource();
-  auto data=metadata(t);
-  current=t;
-  playingList=list;
-  status(L"正在解析音源   "+titleOf(t));
-  SetWindowTextW(controls[Play],L"取消");
+  sourcePlan.order=sourceOrder(prefs[P::PlayFallback]);
+  sourcePlan.data=metadata(t);
+  sourcePlan.quality=quality();
   SendMessageW(controls[Seek],TBM_SETPOS,TRUE,0);
   InvalidateRect(controls[Songs],nullptr,FALSE);
-  sourceCountdown=std::make_shared<std::atomic_int>(-1);
-  jobs.start(Task::Playback,[script=std::move(script),data=std::move(data),q=quality(),remaining=sourceCountdown](std::stop_token stop) {
-    auto resolved=script->resolvePlayback(data,q,[stop](const auto& req){return online::request(req,stop);},stop,
-                                         [remaining](int seconds){remaining->store(seconds);});
-    online::validateStream(resolved.url);
-    return [url=std::move(resolved.url)]{
-      if (!stream.start(toWide(url),volume())) throw std::runtime_error("无法打开音频流");
-      status(L"连接音频流…");
-      refreshMedia();
-    };
-  },[](const auto& error){playbackFailed(toWide(error));});
+  trySource();
 }
 void playTrack(Track song, std::string list,double start=0,bool resume=false) {
   if (resume) playbackLog.restartClock();
@@ -406,6 +462,7 @@ void playTrack(Track song, std::string list,double start=0,bool resume=false) {
   stream.stop();
   skipAt=0;
   pendingSeek=start;
+  sourcePlan={};
   clearMedia();
   jobs.cancel(Task::Playback);
   if (failedIds.contains(song.id)) {resetPlayer();status(L"没有更多可播放的歌曲");return;}
@@ -415,10 +472,11 @@ void playTrack(Track song, std::string list,double start=0,bool resume=false) {
   lastSaved=retrySaveAt=0;
   lastFailure.reset();
   if (song.filePath.empty() && song.source!="local") {
-    try { startOnline(song,list); }
+    try { startOnline(song); }
     catch (const std::exception& e) {playbackFailed(toWide(e.what()));}
     return;
   }
+  activeSource.reset();
   const fs::path path(toWide(song.filePath));
   std::error_code ec;
   if (path.empty() || !fs::is_regular_file(path,ec)) {
@@ -532,6 +590,11 @@ void tick() {
   jobs.poll();
   pollDownloads();
   auto now=GetTickCount64();
+  if (detail.feedbackUntil && now>=detail.feedbackUntil) {
+    detail.feedback.clear();
+    detail.feedbackUntil=0;
+    if (details) InvalidateRect(mainWindow,nullptr,FALSE);
+  }
   bool paused=!current || (!stream.active() && !player.sampleRate()) || player.paused() || stream.paused() || skipAt || jobs.busy(Task::Playback) || stream.opening();
   g_shell.update(paused);
   bool awake=!paused && prefs[P::Awake];
@@ -562,7 +625,7 @@ void tick() {
     return;
   }
   bool remote=stream.active();
-  if (stream.failed()) {playbackFailed(L"已解析播放地址，但 Windows 无法播放该音频流，请检查链接有效期或音频格式");return;}
+  if (stream.failed()) {trySource(L"Windows 无法播放该音频流，请检查链接有效期或音频格式");return;}
   if (stream.opening()) return;
   if (prefs[P::PauseDevice] && !paused && (now>deviceCheck || player.failed())) {
     deviceCheck=now+750;
@@ -618,16 +681,17 @@ void tick() {
   double progress=-1;
   if (desktop>=0) {
     auto& l=g_lyrics[desktop];
-    g_shell.setLyrics(l.second,extra(l),l.highlighted(elapsed),!l.words.empty());
     double end=desktop+1<int(g_lyrics.size()) ? g_lyrics[desktop+1].first : double(total)/rate;
     if (end>l.first) progress=(elapsed-l.first)/(end-l.first);
+    g_shell.setLyrics(l.second,extra(l),l.highlighted(elapsed),!l.words.empty(),progress,
+                      desktop+1<int(g_lyrics.size()) ? g_lyrics[desktop+1].second : L"");
   } else g_shell.setLyrics(label);
   int active=prefs[P::Delay] && delayed>=0 ? delayed : index;
   size_t count=active<0 ? 0 : g_lyrics[active].highlighted(elapsed);
   if (active!=detailLine || count!=sungChars) {
     detailLine=active;
     sungChars=count;
-    if (details) InvalidateRect(mainWindow,nullptr,FALSE);
+    if (details && detail.frozen<0) InvalidateRect(mainWindow,nullptr,FALSE);
   }
   updateClock(timeText(static_cast<unsigned>(elapsed))+L" / "+(total ? timeText(total/rate) : L"--:--"));
   if (remote && lx::core::durationMismatch(current->duration,total/rate)) {
@@ -712,6 +776,7 @@ void showSource() {
   InvalidateRect(controls[Sources],nullptr,TRUE);
 }
 void cancelSourceJobs() {
+  sourcePlan={};
   activeSource.reset();
   fallbackSources.clear();
   if (jobs.busy(Task::Playback) || stream.opening()) resetPlayer();
@@ -721,6 +786,18 @@ void cancelSourceJobs() {
     status(L"已取消下载");
     updateActions();
   }
+}
+void retryPlayback() {
+  if (!lastFailure) return;
+  auto retry=*lastFailure;
+  if (retry.list!="@search" && library->onlineMetadata(retry.track.id).empty()) {
+    lastFailure.reset();
+    status(L"原歌曲已移出歌单，请重新选择");
+    return;
+  }
+  // A manual retry starts a new chain even during the auto-skip delay.
+  failedIds.clear();
+  playTrack(retry.track,retry.list);
 }
 void sourceMenu() {
   auto active=library->option("online.name"),q=quality();
@@ -740,9 +817,13 @@ void sourceMenu() {
     AppendMenuW(menu,MF_SEPARATOR,0,nullptr);
   }
   AppendMenuW(menu,MF_STRING,1,L"导入本地音源脚本 (.js)");
+  AppendMenuW(menu,MF_STRING|(names.size()<2?MF_GRAYED:0),6,L"音源优先级排序…");
+  AppendMenuW(menu,MF_STRING|(prefs[P::PlayFallback]?MF_CHECKED:0),7,L"播放失败时按优先级自动换源");
+  AppendMenuW(menu,MF_SEPARATOR,0,nullptr);
   for (std::size_t i=0;i<names.size();++i) {
     auto label=toWide(names[i]);
     std::replace(label.begin(),label.end(),L'&',L'＆');
+    label=std::to_wstring(i+1)+L"   "+label;
     AppendMenuW(menu,MF_STRING|(names[i]==active?MF_CHECKED:0),100+2*i,label.c_str());
   }
   if (!active.empty()) {
@@ -756,6 +837,14 @@ void sourceMenu() {
   AppendMenuW(menu,MF_POPUP,reinterpret_cast<UINT_PTR>(audioMenu),L"播放与下载音质");
   if (downloads.size()) AppendMenuW(menu,MF_STRING,4,L"取消全部下载");
   auto choice=popup(Sources,menu);
+  if (choice==6) {
+    if (chooseSourceOrder(mainWindow,names)) {
+      library->setSourceOrder(names);
+      showSource();
+    }
+    return;
+  }
+  if (choice==7) {changeSetting(P::PlayFallback,!prefs[P::PlayFallback]);return;}
   if (choice==5 && lastFailure) {
     auto details=lastFailure->details;
     MessageBoxW(mainWindow,details.c_str(),L"在线播放失败",MB_ICONWARNING);
@@ -786,23 +875,18 @@ void sourceMenu() {
     return;
   }
   if (choice==2) library->setOption("online.name","");
-  if (choice==3 && MessageBoxW(mainWindow,L"移除保存的脚本副本？原文件不受影响。",
+  if (choice==3 && MessageBoxW(mainWindow,L"移除保存的脚本副本？原文件不受影响。若有其他音源，下一优先级将成为首选。",
       L"音源设置",MB_YESNO|MB_DEFBUTTON2)==IDYES) library->removeSource(active);
   if (choice==4) {downloads.cancel();SetWindowTextW(controls[Download],L"下载");status(L"已取消下载");}
-  if (choice>=100 && valid((choice-100)/2,names.size()))
-    library->setOption("online.name",names[(choice-100)/2]);
+  if (choice>=100 && valid((choice-100)/2,names.size())) {
+    auto it=names.begin()+(choice-100)/2;
+    std::rotate(names.begin(),it,it+1);
+    library->setSourceOrder(names,true);
+  }
   if (valid(choice-10,qualities.size())) changeSetting(P::Quality,choice-10);
   if (library->option("online.name")!=active) cancelSourceJobs();
   showSource();
-  if (choice>=100 && (choice&1) && lastFailure) {
-    auto retry=*lastFailure;
-    if (retry.list!="@search" && library->onlineMetadata(retry.track.id).empty()) {
-      lastFailure.reset();
-      status(L"原歌曲已移出歌单，请重新选择");
-      return;
-    }
-    playTrack(retry.track,retry.list);
-  }
+  if (choice>=100 && (choice&1)) retryPlayback();
 }
 void runSearch(unsigned page) {
   if (!onlineView) return;
@@ -837,37 +921,34 @@ void runSearch(unsigned page) {
   searchMessage=L"正在搜索…";
   filter();
 }
-void saveSearchResult(const Track& track,const lx::storage::Playlist& list) {
-  bool added=library->saveOnline(list.id,track.onlineJson);
-  if (added && list.id==activeList) songs=library->tracks(activeList);
-  if (added && list.id==playingList) playback.reset();
-  auto text=(added ? L"已保存到「" : L"歌曲已在「")+toWide(list.name)+L"」";
-  MessageBoxW(mainWindow,text.c_str(),L"我的歌单",MB_ICONINFORMATION);
+bool storeInList(const Track& track,const std::string& dest) {
+  if (track.id.starts_with("dl:")) return library->addFiles(dest,{fs::path(toWide(track.filePath))})!=0;
+  if (!track.onlineJson.empty()) return library->saveOnline(dest,track.onlineJson);
+  return library->copyTrack(track.id,dest);
 }
-void addToList(const Track& track,const lx::storage::Playlist& dest) {
-  if (onlineView) {saveSearchResult(track,dest);return;}
-  bool added=page==Page::Downloads ? library->addFiles(dest.id,{fs::path(toWide(track.filePath))})!=0
-                                   : library->copyTrack(track.id,dest.id);
-  if (added && dest.id==activeList) songs=library->tracks(activeList);
+void addToList(Track track,lx::storage::Playlist dest) {
+  bool added=storeInList(track,dest.id);
+  if (added && dest.id==activeList) reloadTracks();
   if (added && dest.id==playingList) playback.reset();
   auto result=(added ? L"已添加到「" : L"未添加或已存在于「")+toWide(dest.name)+L"」";
   MessageBoxW(mainWindow,result.c_str(),L"我的列表",MB_ICONINFORMATION);
 }
-void collectResult() {
-  if (!selectedTrack()) return;
-  auto track=*selectedTrack();
+void chooseDestination(Track track,const std::string& origin) {
+  // The menu runs a nested message loop. Keep the original song and list IDs
+  // even if playback advances or a keyboard shortcut modifies the library.
+  auto destinations=lists;
   auto menu=CreatePopupMenu();
-  AppendMenuW(menu,MF_STRING,lists.size()+1,L"新建歌单并添加…");
+  AppendMenuW(menu,MF_STRING,destinations.size()+1,L"新建歌单并添加…");
   AppendMenuW(menu,MF_SEPARATOR,0,nullptr);
-  for (std::size_t i=0;i<lists.size();++i) {
-    auto label=toWide(lists[i].name);
+  for (std::size_t i=0;i<destinations.size();++i) {
+    auto label=toWide(destinations[i].name);
     std::replace(label.begin(),label.end(),L'&',L'＆');
-    AppendMenuW(menu,MF_STRING|(page==Page::Library && lists[i].id==activeList ? MF_GRAYED:0),i+1,label.c_str());
+    AppendMenuW(menu,MF_STRING|(destinations[i].id==origin ? MF_GRAYED:0),i+1,label.c_str());
   }
   POINT pt{}; GetCursorPos(&pt);
   int selected=TrackPopupMenu(menu,TPM_RETURNCMD|TPM_NONOTIFY,pt.x,pt.y,0,mainWindow,nullptr)-1;
   DestroyMenu(menu);
-  if (selected==static_cast<int>(lists.size())) {
+  if (selected==static_cast<int>(destinations.size())) {
     auto name=chooseName(mainWindow,L"");
     if (name.empty()) return;
     auto previous=activeList;
@@ -875,7 +956,10 @@ void collectResult() {
     library->select(previous);
     reloadLists();
     addToList(track,{id,utf8(name)});
-  } else if (valid(selected,lists.size())) addToList(track,lists[selected]);
+  } else if (valid(selected,destinations.size())) addToList(track,destinations[selected]);
+}
+void collectResult() {
+  if (selectedTrack()) chooseDestination(*selectedTrack(),page==Page::Library?activeList:"");
 }
 void pollDownloads() {
   if (!downloads.size()) return;
@@ -896,25 +980,13 @@ void pollDownloads() {
 }
 void downloadTrack(Track track) {
   if (!prefs[P::Downloads]) throw std::runtime_error("下载功能已关闭");
-  auto script=selectedSource();
+  auto names=sourceOrder(prefs[P::Fallback]);
   track.onlineJson=metadata(track);
   if (prefs.dir.empty()) changeSetting(P::Directory,0);
   if (prefs.dir.empty()) return;
   auto name=!onlineView ? listTitle : browse==Browse::Detail ? detailName : L"在线搜索";
-  DownloadRequest request{track,prefs,name,{script}};
-  if (prefs[P::Fallback]) {
-    auto active=library->option("online.name");
-    for (auto& name:library->sourceNames()) {
-      if (name==active) continue;
-      auto session=fallbackSources[name].lock();
-      if (!session) {
-        auto candidate=online::Script{name,library->option("online.script."+name)};
-        session=std::make_shared<online::SourceSession>(std::move(candidate));
-        fallbackSources[name]=session;
-      }
-      request.sources.push_back(std::move(session));
-    }
-  }
+  DownloadRequest request{track,prefs,name,{}};
+  for (auto& source:names) request.sources.push_back(sourceSession(source));
   downloads.push([request=std::move(request)](std::stop_token stop) {
     return saveDownload(request,stop,[stop](const auto& req){return online::request(req,stop);},
       [stop](const auto& url,const auto& sink){ online::transfer(url,sink,stop); });
@@ -1247,100 +1319,110 @@ void columns(HDC dc,int x,int y,int w,int h,const Track* t=nullptr,unsigned numb
 void showDetails(bool show) {
   details=show && current.has_value();
   dragLine=-1;
+  detail={};
   resize();
   SetFocus(mainWindow);
 }
 constexpr int lyricGap=65;
-void paintDetails(HDC dc) {
-  int x=Layout::rail+30,w=layout.right-x-10;
-  fill(dc,bounds({Layout::rail,0,layout.right+20-Layout::rail,layout.footer-6}),background);
-  label(dc,{x,15,w-105,36},titleOf(*current)+L"   "+toWide(current->artist),boldFont,primary);
-  rounded(dc,bounds({layout.right-102,15,96,36}),panel,14);
-  label(dc,{layout.right-102,15,96,36},L"收起歌词",normalFont,ink,DT_CENTER);
-  fill(dc,bounds({x,64,w,1}),lineColor);
-  int middle=(layout.footer+60)/2;
-  if (g_lyrics.empty()) {
-    label(dc,{x,middle-22,w,44},jobs.busy(Task::Lyrics)?L"正在读取歌词…":L"暂无同步歌词",boldFont,muted,DT_CENTER);
-    return;
-  }
-  auto align=prefs[P::Align]==0?DT_LEFT:prefs[P::Align]==1?DT_CENTER:DT_RIGHT;
-  int active=std::max(0,dragLine>=0?dragLine:detailLine);
-  int visibleCount=layout.footer/lyricGap/2+1;
-  auto saved=SaveDC(dc);
-  IntersectClipRect(dc,px(x),px(68),px(x+w),px(layout.footer-9));
-  for (int i=std::max(0,active-visibleCount);i<std::min(int(g_lyrics.size()),active+visibleCount+1);++i) {
-    auto& l=g_lyrics[i];
-    int y=middle+(i-active)*lyricGap;
-    bool selected=i==active;
-    auto font=selected && prefs[P::Zoom] ? titleFont : boldFont;
-    auto sub=l.extra(prefs[P::Translation],prefs[P::Roman],prefs[P::Swap]);
-    Box row{x,y-(sub.empty()?18:30),w,36};
-    auto title=dragLine>=0 && selected ? timeText(unsigned(l.first))+L"   "+l.second : l.second;
-    bool karaoke=selected && dragLine<0 && !l.words.empty();
-    label(dc,row,title,font,selected ? karaoke ? primary : ink : muted,align);
-    if (karaoke && sungChars) {
-      auto old=SelectObject(dc,font);
-      SIZE full{},part{};
-      GetTextExtentPoint32W(dc,title.c_str(),int(title.size()),&full);
-      GetTextExtentPoint32W(dc,title.c_str(),int(std::min(title.size(),sungChars)),&part);
-      SelectObject(dc,old);
-      auto r=bounds(row);
-      int left=align==DT_LEFT ? r.left : align==DT_CENTER ? (r.left+r.right-full.cx)/2 : r.right-full.cx;
-      int clip=SaveDC(dc);
-      IntersectClipRect(dc,r.left,r.top,std::max<int>(r.left,left)+part.cx,r.bottom);
-      label(dc,row,title,font,accent,align);
-      RestoreDC(dc,clip);
+std::array<std::wstring,3> detailInfo() {
+  return {titleOf(*current),toWide(current->artist),toWide(current->album)};
+}
+void copyDetail(const std::wstring& value,const wchar_t* name) {
+  if (value.empty()) return;
+  copyText(mainWindow,value);
+  detail.feedback=std::wstring(L"已复制")+name;
+  detail.feedbackUntil=GetTickCount64()+1800;
+  InvalidateRect(mainWindow,nullptr,FALSE);
+}
+bool detailClick(int x,int y,bool context) {
+  DetailLayout frame(layout);
+  if (context) {
+    constexpr const wchar_t* names[]{L"歌曲名",L"艺术家",L"专辑名"};
+    for (int i=0;i<3;++i) if (frame.fields[i].contains(x,y)) {
+      copyDetail(detailInfo()[i],names[i]);
+      return true;
     }
-    if (!sub.empty()) label(dc,{x,y+5,w,25},sub,normalFont,selected?ink:muted,align);
+    int row=detail.lineAt(x,y);
+    if (frame.lyrics.contains(x,y) && valid(row,g_lyrics.size()))
+      copyDetail(lyricText(g_lyrics,prefs,row),L"此行歌词");
+    return true;
   }
-  RestoreDC(dc,saved);
+  if (frame.close.contains(x,y)) {showDetails(false);return true;}
+  for (int i=0;i<4;++i) if (frame.actions[i].contains(x,y)) {
+    if (i==3) {chooseDestination(*current,playingList);return true;}
+    if (g_lyrics.empty()) return true;
+    detail.feedback.clear();
+    if (i==0) copyDetail(lyricText(g_lyrics,prefs),L"全部歌词");
+    if (i==1) detail.freeze(detailLine,sungChars);
+    if (i==2) detail.left=!detail.left;
+    InvalidateRect(mainWindow,nullptr,FALSE);
+    return true;
+  }
+  return false;
+}
+void paintDetails(HDC target) {
+  auto area=bounds({Layout::rail,0,layout.right+20-Layout::rail,layout.footer-5});
+  if (!RectVisible(target,&area)) return;
+  HDC dc=CreateCompatibleDC(target);
+  HBITMAP bitmap=CreateCompatibleBitmap(target,area.right,area.bottom);
+  auto old=SelectObject(dc,bitmap);
+  fill(dc,area,background);
+  detail.paint(dc,layout,dpi,normalFont,smallFont,boldFont,titleFont,cover.get(),detailInfo(),g_lyrics,prefs,
+               dragLine>=0?dragLine:detailLine,sungChars,dragLine>=0,
+               jobs.busy(Task::Lyrics)?L"正在读取歌词…":L"暂无同步歌词");
+  BitBlt(target,area.left,0,area.right-area.left,area.bottom,dc,area.left,0,SRCCOPY);
+  SelectObject(dc,old);
+  DeleteObject(bitmap);
+  DeleteDC(dc);
 }
 void paint(HWND hwnd) {
   PAINTSTRUCT ps{};
   HDC dc=BeginPaint(hwnd,&ps);
   RECT r{}; GetClientRect(hwnd,&r);
   int h=dp(r.bottom),left=layout.left,right=layout.right;
-  fill(dc,r,background);
+  if (!details) fill(dc,r,background);
   fill(dc,bounds({0,0,Layout::rail,h}),railColor);
   label(dc,{0,4,Layout::rail,57},L"LX",titleFont,accent,DT_CENTER);
   fill(dc,bounds({Layout::rail,layout.footer,right+20-Layout::rail,82}),footer);
-  if (page==Page::Library) {
-    fill(dc,bounds({Layout::rail,0,layout.side-Layout::rail,layout.footer-5}),sidebar);
-    label(dc,{Layout::rail+15,12,layout.side-Layout::rail-86,46},L"我的列表",normalFont,primary);
-    label(dc,{left,62,right-left-105,36},listTitle,boldFont,primary);
-    label(dc,{right-102,62,98,36},std::to_wstring(visible.size())+L" 首",smallFont,muted,DT_RIGHT);
-  } else if (page==Page::Downloads) {
-    label(dc,{left,62,100,36},L"我的下载",boldFont,primary);
-    label(dc,{left+105,62,right-left-245,36},downloadStatus,smallFont,ink);
-    label(dc,{right-136,62,132,36},downloads.size()?std::to_wstring(downloads.size())+L" 个任务":std::to_wstring(visible.size())+L" 首",smallFont,muted,DT_RIGHT);
-  } else if (page==Page::Online) {
-    if (downloads.size() && browse==Browse::Tracks)
-      label(dc,{layout.box[Submit].right()+8,18,right-layout.box[Submit].right()-49,36},
-        std::to_wstring(downloads.size())+L" 个下载任务",smallFont,ink);
-    if (browse!=Browse::Tracks)
-      label(dc,{left,62,right-left-264,36},browsingLists()?L"网易云音乐 · 公开歌单":detailName,boldFont,primary);
-    if (browse==Browse::Detail)
-      label(dc,{left+218,18,right-left-274,36},L"返回搜索结果",smallFont,muted);
-    int start=browse==Browse::Tracks ? layout.box[MG].right()+8 : right-255;
-    if (browse!=Browse::Tracks || right-start>215) {
-      auto info=L"第 "+std::to_wstring(searchPage)+L" 页";
-      if (!results.empty() && !searchMessage.empty()) info+=L"   "+searchMessage;
-      label(dc,{start,62,right-start-160,36},info,smallFont,muted,DT_CENTER);
-    }
-  } else {
-    label(dc,{left+4,17,right-left-8,42},L"设置",titleFont,primary);
-  }
-  if (auto b=layout.box[Search]; b.w) {
-    rounded(dc,bounds(b),panel,16);
-    if (!onlineView) icon(dc,Discover,{b.x+4,b.y,32,b.h},accent,18);
-  }
-  if (page!=Page::Settings) {
-    RECT list{};GetClientRect(controls[Songs],&list);
-    int width=dp(list.right);
-    columns(dc,left,103,width,36);
-    fill(dc,bounds({left,139,right-left,1}),lineColor);
-  }
   if (details && current) paintDetails(dc);
+  else {
+    if (page==Page::Library) {
+      fill(dc,bounds({Layout::rail,0,layout.side-Layout::rail,layout.footer-5}),sidebar);
+      label(dc,{Layout::rail+15,12,layout.side-Layout::rail-86,46},L"我的列表",normalFont,primary);
+      label(dc,{left,62,right-left-105,36},listTitle,boldFont,primary);
+      label(dc,{right-102,62,98,36},std::to_wstring(visible.size())+L" 首",smallFont,muted,DT_RIGHT);
+    } else if (page==Page::Downloads) {
+      label(dc,{left,62,100,36},L"我的下载",boldFont,primary);
+      label(dc,{left+105,62,right-left-245,36},downloadStatus,smallFont,ink);
+      label(dc,{right-136,62,132,36},downloads.size()?std::to_wstring(downloads.size())+L" 个任务":std::to_wstring(visible.size())+L" 首",smallFont,muted,DT_RIGHT);
+    } else if (page==Page::Online) {
+      if (downloads.size() && browse==Browse::Tracks)
+        label(dc,{layout.box[Submit].right()+8,18,right-layout.box[Submit].right()-49,36},
+          std::to_wstring(downloads.size())+L" 个下载任务",smallFont,ink);
+      if (browse!=Browse::Tracks)
+        label(dc,{left,62,right-left-264,36},browsingLists()?L"网易云音乐 · 公开歌单":detailName,boldFont,primary);
+      if (browse==Browse::Detail)
+        label(dc,{left+218,18,right-left-274,36},L"返回搜索结果",smallFont,muted);
+      int start=browse==Browse::Tracks ? layout.box[MG].right()+8 : right-255;
+      if (browse!=Browse::Tracks || right-start>215) {
+        auto info=L"第 "+std::to_wstring(searchPage)+L" 页";
+        if (!results.empty() && !searchMessage.empty()) info+=L"   "+searchMessage;
+        label(dc,{start,62,right-start-160,36},info,smallFont,muted,DT_CENTER);
+      }
+    } else {
+      label(dc,{left+4,17,right-left-8,42},L"设置",titleFont,primary);
+    }
+    if (auto b=layout.box[Search]; b.w) {
+      rounded(dc,bounds(b),panel,16);
+      if (!onlineView) icon(dc,Discover,{b.x+4,b.y,32,b.h},accent,18);
+    }
+    if (page!=Page::Settings) {
+      RECT list{};GetClientRect(controls[Songs],&list);
+      int width=dp(list.right);
+      columns(dc,left,103,width,36);
+      fill(dc,bounds({left,139,right-left,1}),lineColor);
+    }
+  }
   auto b=layout.art;
   if (cover) {
     BITMAP bmp{};GetObjectW(cover.get(),sizeof(bmp),&bmp);
@@ -1822,6 +1904,20 @@ void changeSetting(P id,int value) {
       if (!ChooseFontW(&choose)) return;
       prefs.font=f.lfFaceName;
     }
+  } else if (lyricColor(id)) {
+    if (value<0) {
+      static COLORREF custom[16]{};
+      CHOOSECOLORW dialog{sizeof(dialog)};
+      dialog.hwndOwner=mainWindow;
+      dialog.rgbResult=prefs[id];
+      dialog.lpCustColors=custom;
+      dialog.Flags=CC_FULLOPEN|CC_RGBINIT;
+      if (!ChooseColorW(&dialog)) return;
+      value=int(dialog.rgbResult);
+    }
+    prefs[id]=value&0xffffff;
+  } else if (lyricScale(id)) {
+    prefs[id]=std::clamp(value,lyricMin(id),lyricMax(id));
   } else if (id==P::LogDirectory && value==1) {
     prefs.logDir.clear();
   } else if (id==P::Directory || id==P::LogDirectory) {
@@ -1993,10 +2089,11 @@ LRESULT CALLBACK windowProc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) try {
       return 0;
     case WM_LBUTTONDOWN: {
       int x=dp(GET_X_LPARAM(lp)),y=dp(GET_Y_LPARAM(lp));
-      if (current && (layout.art.contains(x,y) || (details && x>=layout.right-102 && y<60))) {
+      if (details && current && detailClick(x,y,false)) return 0;
+      if (current && layout.art.contains(x,y)) {
         showDetails(!details);return 0;
       }
-      if (details && prefs[P::Drag] && !g_lyrics.empty() && y>=68 && y<layout.footer) {
+      if (details && detail.frozen<0 && prefs[P::Drag] && !g_lyrics.empty() && DetailLayout(layout).lyrics.contains(x,y)) {
         dragStart=y;dragLine=dragOrigin=std::max(0,detailLine);SetCapture(hwnd);
       }
       break;
@@ -2065,7 +2162,29 @@ LRESULT CALLBACK windowProc(HWND hwnd,UINT msg,WPARAM wp,LPARAM lp) try {
       if (wp>=1 && wp<=3) runAction(Action(wp-1));
       if (wp>=10 && wp<10+int(Action::Count)) runAction(Action(wp-10));
       return 0;
+    case WM_SETCURSOR:
+      if (details && LOWORD(lp)==HTCLIENT && reinterpret_cast<HWND>(wp)==hwnd) {
+        POINT pt{};GetCursorPos(&pt);ScreenToClient(hwnd,&pt);
+        DetailLayout frame(layout);
+        auto hit=[&](Box b){return b.contains(dp(pt.x),dp(pt.y));};
+        if (hit(frame.close) || std::any_of(frame.actions.begin(),frame.actions.end(),hit)) {
+          SetCursor(LoadCursorW(nullptr,IDC_HAND)); return TRUE;
+        }
+      }
+      break;
+    case WM_MOUSEWHEEL:
+      if (details && detail.frozen>=0) {
+        detail.scroll(-GET_WHEEL_DELTA_WPARAM(wp)/WHEEL_DELTA,g_lyrics);
+        InvalidateRect(hwnd,nullptr,FALSE);
+        return 0;
+      }
+      break;
     case WM_CONTEXTMENU:
+      if (details && current && reinterpret_cast<HWND>(wp)==hwnd) {
+        POINT pt{GET_X_LPARAM(lp),GET_Y_LPARAM(lp)};
+        ScreenToClient(hwnd,&pt);
+        if (detailClick(dp(pt.x),dp(pt.y),true)) return 0;
+      }
       if (reinterpret_cast<HWND>(wp)==controls[Songs]) { songMenu(lp); return 0; }
       break;
     case WM_HSCROLL:

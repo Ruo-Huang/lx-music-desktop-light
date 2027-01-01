@@ -293,12 +293,42 @@ std::vector<std::string> PlaylistStore::sourceNames() {
   std::vector<std::string> names;
   db_.execute("SELECT substr(key,15) FROM lx_options WHERE key GLOB 'online.script.*' ORDER BY key",
               {},[&](const auto& row){names.push_back(row[0]);});
+  // Filenames on Windows cannot contain line breaks. Ignore stale names and
+  // duplicates, and append previously unordered scripts in deterministic order.
+  auto order=option("online.name")+"\n"+option("online.order")+"\n";
+  auto next=names.begin();
+  for (size_t start=0;start<order.size();) {
+    auto end=order.find('\n',start);
+    auto it=std::find(next,names.end(),order.substr(start,end-start));
+    if (it!=names.end()) {
+      std::rotate(next,it,it+1);
+      ++next;
+    }
+    start=end+1;
+  }
   return names;
+}
+void PlaylistStore::setSourceOrder(const std::vector<std::string>& names,bool enable) {
+  Transaction tx(db_);
+  auto stored=sourceNames();
+  if (names.empty() || !std::is_permutation(names.begin(),names.end(),stored.begin(),stored.end()))
+    throw std::runtime_error("音源列表已变更，请重新排序");
+  std::string order;
+  for (const auto& name:names) {
+    if (!order.empty()) order+='\n';
+    order+=name;
+  }
+  setOption("online.order",order);
+  if (enable || !option("online.name").empty()) setOption("online.name",names.front());
+  tx.commit();
 }
 void PlaylistStore::removeSource(const std::string& name) {
   Transaction tx(db_);
   db_.execute("DELETE FROM lx_options WHERE key=?",{"online.script."+name});
-  if (option("online.name")==name) setOption("online.name","");
+  if (option("online.name")==name) {
+    auto remaining=sourceNames();
+    setOption("online.name",remaining.empty()?"":remaining.front());
+  }
   tx.commit();
 }
 std::string PlaylistStore::onlineMetadata(const std::string& track) {
