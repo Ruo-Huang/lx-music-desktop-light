@@ -1,5 +1,31 @@
 # 原生播放器验收记录
 
+## 2027-01-01 · 原生 v5.3 桌面歌词、播放详情与音源优先级
+
+Windows x64、MinGW、CMake Release，代码版本 `e92efef8`。使用临时曲库、模拟脚本和本机回环静音流。操作方法与效果图见[播放详情](../native-desktop/README.md#播放详情)、[桌面歌词](../native-desktop/README.md#桌面歌词)及[音源优先级](../native-desktop/README.md#音源优先级)。
+
+| 检查项 | 结果 |
+|---|---|
+| 离线回归 | 6 组各重复 5 次，30 次均通过。包括字号与不透明度边界、颜色持久化、音源顺序、停用与移除。另以零音量验证 WAV、MP3、FLAC 的暂停、定位和结尾。 |
+| 桌面歌词及详情 | 屏幕外窗口测试通过。检查分层窗口不透明度、工具栏调节、置顶、锁定穿透、关闭，详情页检查冻结与恢复、滚轮、对齐、拖动跳转、全文与单行复制内容。检查向指定歌单添加歌曲和去重。核对正常及窄窗口截图。 |
+| 换源 | 3 个模拟脚本按指定顺序报错，关闭自动换源只尝试首选。取消请求后不再重试。手动换源可在等待自动切歌时重新开始。本机 HTTP 404 触发 Windows 流播放错误后继续尝试剩余脚本。单独以 HTTP 206 静音流验证播放、暂停、恢复及结束。 |
+| 快速切歌 | 预热后连续 100 次重开、暂停与定位。进程句柄起始 455，每 20 次采样为 458、459、460、456、457。GDI 对象各次均为 28。短测未见持续增长，未验证 24 小时运行。 |
+
+使用下列命令复测。窗口检查需要 Windows 桌面和音频输出设备，会在当前目录生成测试截图。测试脚本使用本机临时端口。
+
+```powershell
+cmake --build build/v5 --parallel 6 --target all lx-window-check
+ctest --test-dir build/v5 --repeat until-fail:5 --output-on-failure --timeout 20
+./build/v5/lx-settings-tests.exe dist/test.wav dist/test.mp3 dist/test.flac
+python native-desktop/tests/check_stream.py ./build/v5/lx-online-tests.exe
+Push-Location build/v5
+python ../../native-desktop/tests/check_stream.py ./lx-window-check.exe
+./lx-window-check.exe --stress
+Pop-Location
+```
+
+未使用外部音源拉取歌曲，未验证第三方服务成功接替。未改写系统剪贴板。系统取色器、排序弹窗的人工操作和跨屏缩放仍待实机复核。
+
 ## 2027-01-01 · 原生 v5.2 播放日志
 
 本地 Windows Release 构建通过 6 组离线测试，每组重复 5 次。新增测试覆盖默认关闭、中文目录持久化、恢复默认、独立开关、按顺序追加、标题换行处理、切换目录、设备恢复计时以及目录不可写。使用本地 WAV、MP3 和 FLAC 做零音量回归，验证暂停和拖动不增加累计时长。回环 HTTP 静音流验证暂停、恢复、跳转及播放结束的计时。
