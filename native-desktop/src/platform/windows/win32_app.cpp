@@ -284,6 +284,9 @@ struct SourcePlan {
   size_t next{};
   std::string data,quality;
   std::wstring errors;
+  // Hold at most one previous session until this source selection completes.
+  // The weak session map can then reuse the winning fallback on replay.
+  std::shared_ptr<online::SourceSession> previous;
   bool remaining() const {return next<order.size();}
 };
 SourcePlan sourcePlan;
@@ -332,6 +335,7 @@ void configurePlaybackLog() {
 void resetPlayer() {
   finishPlaybackLog();
   sourcePlan={};
+  activeSource.reset();
   skipAt=0;
   pendingSeek=0;
   failedIds.clear();
@@ -378,6 +382,8 @@ std::string metadata(const Track& t) {
 float volume() {return SendMessageW(controls[Volume],TBM_GETPOS,0,0)/100.0f;}
 void playbackFailed(const std::wstring& reason) {
   if (activeSource) activeSource->clearCache();
+  activeSource.reset();
+  sourcePlan.previous.reset();
   if (current) {
     auto name=sourcePlan.next ? toWide(sourcePlan.order[sourcePlan.next-1]) : toWide(library->option("online.name"));
     lastFailure=PlaybackFailure{*current,playingList,
@@ -398,6 +404,15 @@ void playbackFailed(const std::wstring& reason) {
   resetPlayer();
   status(L"播放失败（点击查看）  "+reason);
 }
+// Snapshot the two network operations for each worker. Only the window test
+// substitutes a local transport. URLs supplied by scripts always pass validation.
+struct PlaybackTransport {
+  online::Response (*fetch)(const std::string&,const online::Request&,std::stop_token)
+    =[](const std::string&,const online::Request& req,std::stop_token stop){return online::request(req,stop);};
+  void (*validate)(const online::Resolved&)
+    =[](const online::Resolved& result){online::validateStream(result.url);};
+};
+PlaybackTransport playbackTransport;
 void trySource(std::wstring failure={}) {
   if (!current) return;
   if (sourcePlan.order.empty()) { playbackFailed(failure); return; }
@@ -431,11 +446,11 @@ void trySource(std::wstring failure={}) {
       SetWindowTextW(controls[Play],L"取消");
       sourceCountdown=std::make_shared<std::atomic_int>(-1);
       jobs.start(Task::Playback,[script=activeSource,data=sourcePlan.data,q=sourcePlan.quality,
-                                 last=!sourcePlan.remaining(),remaining=sourceCountdown,label](std::stop_token stop) {
-        auto fetch=[stop](const auto& req){return online::request(req,stop);};
+                                 last=!sourcePlan.remaining(),remaining=sourceCountdown,label,name,io=playbackTransport](std::stop_token stop) {
+        auto fetch=[stop,name,io](const auto& req){return io.fetch(name,req,stop);};
         auto resolved=last ? script->resolvePlayback(data,q,fetch,stop,[remaining](int seconds){remaining->store(seconds);})
                            : script->resolve(data,q,fetch,stop);
-        online::validateStream(resolved.url);
+        io.validate(resolved);
         return [url=std::move(resolved.url),label]{
           if (!stream.start(toWide(url),volume())) throw std::runtime_error("无法打开音频流");
           status(L"连接音频流   "+label);
@@ -458,11 +473,14 @@ void startOnline(const Track& t) {
 void playTrack(Track song, std::string list,double start=0,bool resume=false) {
   if (resume) playbackLog.restartClock();
   else finishPlaybackLog();
+  sourcePlan={};
+  if (song.filePath.empty() && song.source!="local" && stream.active() && !stream.failed() && !stream.opening())
+    sourcePlan.previous=std::move(activeSource);
+  activeSource.reset();
   player.stop();
   stream.stop();
   skipAt=0;
   pendingSeek=start;
-  sourcePlan={};
   clearMedia();
   jobs.cancel(Task::Playback);
   if (failedIds.contains(song.id)) {resetPlayer();status(L"没有更多可播放的歌曲");return;}
@@ -476,7 +494,6 @@ void playTrack(Track song, std::string list,double start=0,bool resume=false) {
     catch (const std::exception& e) {playbackFailed(toWide(e.what()));}
     return;
   }
-  activeSource.reset();
   const fs::path path(toWide(song.filePath));
   std::error_code ec;
   if (path.empty() || !fs::is_regular_file(path,ec)) {
@@ -627,6 +644,7 @@ void tick() {
   bool remote=stream.active();
   if (stream.failed()) {trySource(L"Windows 无法播放该音频流，请检查链接有效期或音频格式");return;}
   if (stream.opening()) return;
+  if (remote) sourcePlan.previous.reset();
   if (prefs[P::PauseDevice] && !paused && (now>deviceCheck || player.failed())) {
     deviceCheck=now+750;
     auto id=lx::audio::defaultDeviceId();

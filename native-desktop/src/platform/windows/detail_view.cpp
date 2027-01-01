@@ -1,6 +1,4 @@
 #include "detail_view.h"
-#include <objidl.h>
-#include <gdiplus.h>
 #include <cstring>
 
 namespace lx::platform {
@@ -90,25 +88,33 @@ void DetailView::paint(HDC dc,const Layout& layout,int dpi,HFONT normal,HFONT sm
   };
   SetBkMode(dc,TRANSPARENT);
   auto art=frame.art;
-  if (cover) {
-    Gdiplus::Bitmap image(cover,nullptr);
-    Gdiplus::Graphics g(dc);
-    Gdiplus::ImageAttributes wash;
-    Gdiplus::ColorMatrix matrix={{{1,0,0,0,0},{0,1,0,0,0},{0,0,1,0,0},{0,0,0,.085f,0},{0,0,0,0,1}}};
-    wash.SetColorMatrix(&matrix);
-    int side=std::min(image.GetWidth(),image.GetHeight());
-    int srcH=std::max(1,side*h/w);
-    g.DrawImage(&image,Gdiplus::Rect(px(x),0,px(w),px(h)),0,(side-srcH)/2,side,srcH,Gdiplus::UnitPixel,&wash);
+  BITMAP bmp{};
+  HDC src=cover && GetObjectW(cover,sizeof(bmp),&bmp) ? CreateCompatibleDC(dc) : nullptr;
+  auto previous=src ? SelectObject(src,cover) : nullptr;
+  if (previous) {
+    // Draw directly from the same thumbnail as the player bar. Converting the
+    // bitmap and applying a GDI+ color matrix on every lyric tick is expensive.
+    const int side=std::min(bmp.bmWidth,bmp.bmHeight);
+    int sw=std::max(1,side*w/std::max(w,h)),sh=std::max(1,side*h/std::max(w,h));
+    GdiAlphaBlend(dc,area.left,area.top,area.right-area.left,area.bottom-area.top,src,
+                  (bmp.bmWidth-sw)/2,(bmp.bmHeight-sh)/2,sw,sh,{AC_SRC_OVER,0,22,0});
     auto r=bounds(art);
-    auto clip=CreateRoundRectRgn(r.left,r.top,r.right+1,r.bottom+1,px(18),px(18));
-    g.SetClip(clip);
-    g.SetInterpolationMode(Gdiplus::InterpolationModeHighQualityBicubic);
-    g.DrawImage(&image,Gdiplus::Rect(r.left,r.top,r.right-r.left,r.bottom-r.top),0,0,side,side,Gdiplus::UnitPixel);
-    DeleteObject(clip);
+    int state=SaveDC(dc);
+    if (state) {
+      auto clip=CreateRoundRectRgn(r.left,r.top,r.right+1,r.bottom+1,px(18),px(18));
+      if (clip) {ExtSelectClipRgn(dc,clip,RGN_AND);DeleteObject(clip);}
+      SetStretchBltMode(dc,HALFTONE);
+      SetBrushOrgEx(dc,0,0,nullptr);
+      StretchBlt(dc,r.left,r.top,r.right-r.left,r.bottom-r.top,src,
+                 (bmp.bmWidth-side)/2,(bmp.bmHeight-side)/2,side,side,SRCCOPY);
+      RestoreDC(dc,state);
+    }
+    SelectObject(src,previous);
   } else {
     pill(art,RGB(219,242,232),20);
     text(art,L"♫",title,accent,DT_CENTER);
   }
+  if (src) DeleteDC(src);
   constexpr const wchar_t* keys[]{L"歌曲名",L"艺术家",L"专辑名"};
   for (int i=0;i<3;++i) {
     auto b=frame.fields[i];

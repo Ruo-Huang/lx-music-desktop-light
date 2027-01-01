@@ -162,12 +162,14 @@ if(LX_ENABLE_TESTS)
     add_test(NAME lx-settings-tests COMMAND lx-settings-tests)
     # Opt-in Win32 interaction and rendering check with an isolated in-memory library.
     add_executable(lx-window-check EXCLUDE_FROM_ALL native-desktop/tests/window_check.cpp
+      native-desktop/tests/tone_probe.cpp
       native-desktop/src/platform/windows/playlist_dialogs.cpp
       native-desktop/src/platform/windows/dialogs.rc)
     target_compile_definitions(lx-window-check PRIVATE LX_PLATFORM_WINDOWS=1 _WIN32_WINNT=0x0A00)
     target_link_libraries(lx-window-check PRIVATE lx_core user32 gdi32 shell32 ole32 shlwapi comctl32 gdiplus mfplat mfreadwrite)
     # Explicit network diagnostic. Never run third-party scripts in CTest/CI.
-    add_executable(lx-source-probe EXCLUDE_FROM_ALL native-desktop/tests/source_probe.cpp)
+    add_executable(lx-source-probe EXCLUDE_FROM_ALL native-desktop/tests/source_probe.cpp
+      native-desktop/tests/tone_probe.cpp)
     target_link_libraries(lx-source-probe PRIVATE lx_core mfplat mfreadwrite)
   endif()
 endif()

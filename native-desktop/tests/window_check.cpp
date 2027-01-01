@@ -2,6 +2,7 @@
 // global keys, the user's library, network access or synthetic OS input.
 #include "../src/platform/windows/win32_app.cpp"
 #include <iostream>
+#include <psapi.h>
 
 static void require(bool ok,const char* detail) {
   if (!ok) throw std::runtime_error(detail);
@@ -291,6 +292,8 @@ static void stressPlayback() {
   changeSetting(P::LogDuration,0);
   changeSetting(P::LogDirectory,1);
 }
+#include "playback_soak.h"
+#include "source_failover.h"
 int main(int argc,char** argv) try {
   SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
   CoInitializeEx(nullptr,COINIT_APARTMENTTHREADED);
@@ -330,6 +333,20 @@ int main(int argc,char** argv) try {
   createControls();
   ShowWindow(mainWindow,SW_SHOWNOACTIVATE);
   require(!netCover && !netLyrics,"settings restore");
+  bool live=argc==2 && std::string(argv[1])=="--live-tone";
+  bool replay=(argc==3 || argc==4) && std::string(argv[1])=="--source-replay";
+  if (live || replay || (argc>=4 && std::string(argv[1])=="--soak")) {
+    if (live || replay) testSourceFailover(live,live ? 0 : std::stoi(argv[2]),replay && argc==4?std::stoi(argv[3]):1);
+    else soakLocal(argv[2],std::stoi(argv[3]),argc>4?std::stoi(argv[4]):0);
+    resetPlayer();
+    jobs.shutdown();
+    g_shell.shutdown();
+    DestroyWindow(mainWindow);
+    library.reset();
+    Gdiplus::GdiplusShutdown(token);
+    CoUninitialize();
+    return 0;
+  }
   for (int i=0;i<18;++i) {
     const char* names[]={"晴空下的风","海边散步","远方来的信","北岸微光","一段很长很长的歌曲标题，用来检查省略显示","The Sunday Train"};
     const char* artists[]={"林间小队","Riverside","山野","夏天乐团","山野与林间小队","Yun"};

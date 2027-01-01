@@ -1,10 +1,11 @@
-"""Exercise the Windows player on silent PCM sent by a loopback HTTP server."""
+"""Exercise loopback playback with silence or an explicitly requested local fixture."""
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from io import BytesIO
 from threading import Thread
 import subprocess
 import sys
 import wave
+from pathlib import Path
 
 
 def silence():
@@ -19,8 +20,10 @@ class Handler(BaseHTTPRequestHandler):
     data = silence()
     protocol_version = "HTTP/1.1"
 
+    route = "/silence.wav"
+
     def serve(self, head=False):
-        if self.path != "/silence.wav":
+        if self.path != self.route:
             self.send_error(404)
             return
         requested = self.headers.get("Range", "")
@@ -56,10 +59,26 @@ class Handler(BaseHTTPRequestHandler):
 
 
 if __name__ == "__main__":
+    mode = "--stream-check"
+    args = []
+    if sys.argv[2:3] == ["--source-replay"]:
+        repeats = int(sys.argv[3]) if len(sys.argv) > 3 else 1
+        if not 1 <= repeats <= 50:
+            raise ValueError("request between 1 and 50 replays")
+        args = [str(repeats)]
+        mode = "--source-replay"
+        Handler.route = "/sample.wav"
+        # Use a short portion of the local PCM fixture, served on loopback only.
+        with wave.open(str(Path("dist/test.wav")), "rb") as source:
+            buffer = BytesIO()
+            with wave.open(buffer, "wb") as output:
+                output.setparams(source.getparams())
+                output.writeframes(source.readframes(15 * source.getframerate()))
+            Handler.data = buffer.getvalue()
     with ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server:
         Thread(target=server.serve_forever, daemon=True).start()
         try:
-            subprocess.run([sys.argv[1], "--stream-check", str(server.server_port)],
-                           check=True, timeout=30)
+            subprocess.run([sys.argv[1], mode, str(server.server_port), *args],
+                           check=True, timeout=120 + repeats * 10 if args else 30)
         finally:
             server.shutdown()
